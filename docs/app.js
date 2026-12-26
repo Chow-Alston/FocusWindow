@@ -154,7 +154,7 @@
     });
   }
 
-  // 加载静态 releases.json；失败时保留 HTML 内嵌的 v1.3.1 信息
+  // 加载版本清单。失败时保留发布脚本生成的页面内容。
   function formatBytes(bytes) {
     const mb = (bytes / (1024 * 1024)).toFixed(2);
     return `${bytes.toLocaleString('en-US')} 字节（${mb} MB）`;
@@ -265,7 +265,7 @@
     } catch {
       if (statusEl) {
         statusEl.hidden = false;
-        statusEl.textContent = '未能加载完整历史日志，当前显示内置的 v1.3.2 信息。你仍可点击上方按钮下载或前往 GitHub Releases 查看全部版本。';
+        statusEl.textContent = '未能加载完整更新记录。你仍可使用上方的下载按钮，或前往 GitHub Releases 查看全部版本。';
       }
     }
   }
