@@ -1,8 +1,34 @@
 {
-    "latestTag":  "v1.3.7",
+    "latestTag":  "v1.4.0",
     "latestDownloadUrl":  "https://github.com/Oct1AtJoe/FocusWindow/releases/latest/download/FocusWindow.exe",
-    "generatedAt":  "2026-12-25T15:05:58Z",
+    "generatedAt":  "2026-12-26T17:06:22Z",
     "releases":  [
+                     {
+                         "tag":  "v1.4.0",
+                         "name":  "Focus Window v1.4.0",
+                         "publishedAt":  "2026-12-26T17:01:10Z",
+                         "date":  "2026-12-26",
+                         "url":  "https://github.com/Oct1AtJoe/FocusWindow/releases/tag/v1.4.0",
+                         "license":  "proprietary",
+                         "asset":  {
+                                       "name":  "FocusWindow.exe",
+                                       "size":  1931264,
+                                       "sha256":  "6d31b17eaca69d915640412826d0e0ca68b1354fa54091365a5411e42c1b4cb3",
+                                       "downloadUrl":  "https://github.com/Oct1AtJoe/FocusWindow/releases/download/v1.4.0/FocusWindow.exe"
+                                   },
+                         "sections":  [
+                                          {
+                                              "title":  "更新内容",
+                                              "items":  [
+                                                            "新增 Windows 飞书接入，支持账号头像、消息未读提醒与托盘直达。点击托盘未读提醒时尝试打开首个可确认的可见普通未读会话，跳过免打扰；无法确认时仅切换账号。",
+                                                            "优化窗口最小化和任务栏恢复，减少飞书恢复时的闪烁与错位，修复部分客户端最小化时出现白条的问题。",
+                                                            "托盘悬停浮层直接显示未读账号和数量。精简侧栏专用快捷键及说明弹窗，保留基础键盘导航、鼠标与托盘操作。",
+                                                            "优化设置页的配置说明，增加一键访问官网的入口。",
+                                                            "Lark 国际版已做模拟测试，尚未完成真机验证。"
+                                                        ]
+                                          }
+                                      ]
+                     },
                      {
                          "tag":  "v1.3.7",
                          "name":  "Focus Window v1.3.7",
@@ -490,6 +516,13 @@
                                        "downloadUrl":  "https://github.com/Oct1AtJoe/FocusWindow/releases/download/v1.0.0/FocusWindow.exe"
                                    },
                          "sections":  [
+                                          {
+                                              "title":  "更新内容",
+                                              "items":  [
+                                                            "﻿## Focus Window v1.0.0",
+                                                            "Windows 11 x64 微信与 QQ 多开窗口聚合管理器（纯 Rust + Win32 + Direct2D 单文件便携 EXE，无 .NET 依赖）。"
+                                                        ]
+                                          },
                                           {
                                               "title":  "主要特性",
                                               "items":  [
