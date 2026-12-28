@@ -1,7 +1,7 @@
 {
     "latestTag":  "v1.4.1",
     "latestDownloadUrl":  "https://github.com/Oct1AtJoe/FocusWindow/releases/latest/download/FocusWindow.exe",
-    "generatedAt":  "2026-12-28T13:58:34Z",
+    "generatedAt":  "2026-12-28T15:01:42Z",
     "releases":  [
                      {
                          "tag":  "v1.4.1",
@@ -12,8 +12,8 @@
                          "license":  "proprietary",
                          "asset":  {
                                        "name":  "FocusWindow.exe",
-                                       "size":  2141184,
-                                       "sha256":  "816fcb58e83cec370c1f56106c2202050664978702b9e68bd7f4b6e457e3f953",
+                                       "size":  2147840,
+                                       "sha256":  "37e8b0a1bc95db8ed74445bf2ef811146463b5db2d413bf99eada132c7fed17f",
                                        "downloadUrl":  "https://github.com/Oct1AtJoe/FocusWindow/releases/download/v1.4.1/FocusWindow.exe"
                                    },
                          "sections":  [
