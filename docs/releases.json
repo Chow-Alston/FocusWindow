@@ -1,8 +1,41 @@
 {
-    "latestTag":  "v1.4.0",
+    "latestTag":  "v1.4.1",
     "latestDownloadUrl":  "https://github.com/Oct1AtJoe/FocusWindow/releases/latest/download/FocusWindow.exe",
-    "generatedAt":  "2026-12-26T17:06:22Z",
+    "generatedAt":  "2026-12-28T13:58:34Z",
     "releases":  [
+                     {
+                         "tag":  "v1.4.1",
+                         "name":  "Focus Window v1.4.1",
+                         "publishedAt":  "2026-12-28T13:57:59Z",
+                         "date":  "2026-12-28",
+                         "url":  "https://github.com/Oct1AtJoe/FocusWindow/releases/tag/v1.4.1",
+                         "license":  "proprietary",
+                         "asset":  {
+                                       "name":  "FocusWindow.exe",
+                                       "size":  2141184,
+                                       "sha256":  "816fcb58e83cec370c1f56106c2202050664978702b9e68bd7f4b6e457e3f953",
+                                       "downloadUrl":  "https://github.com/Oct1AtJoe/FocusWindow/releases/download/v1.4.1/FocusWindow.exe"
+                                   },
+                         "sections":  [
+                                          {
+                                              "title":  "新增支持",
+                                              "items":  [
+                                                            "新增钉钉 9.x 完整支持：兼容新旧双壳与宽/窄导航，支持窗口嵌入、防 Esc 脱离、账号头像采集、动态 ROI 未读角标、后台离屏未读保活与托盘未读直达首个普通未读。",
+                                                            "新增企业微信（WeCom）完整支持：支持主窗无白边/无残留伴生窗嵌入、自适应明暗自绘右上角三键、防 Esc 脱离、窄/宽双侧栏自适应与「消息/智能助理」互换锚定未读角标、左上角像素头像采集、后台离屏未读保活与托盘未读直达。",
+                                                            "添加账号弹窗升级：2 列可扩展平台网格，直显微信、QQ、飞书、钉钉、企业微信 5 端入口，并按同类客户端独立编号默认名称与首字角标。"
+                                                        ]
+                                          },
+                                          {
+                                              "title":  "体验修复与稳定性",
+                                              "items":  [
+                                                            "微信截图隐藏窗口兼容（#26）：开启微信「截图时隐藏当前窗口」后点击截图会自动暂藏 Focus Window 宿主且保持嵌入，截完/取消自动恢复，不再误脱离。",
+                                                            "微信防截屏提示优化：遇到开启「演示屏幕时隐藏微信主窗口」的窗口时直接提示关闭对应开关后重试，避免误报权限问题。",
+                                                            "企微拖动与切回修复：修复拖动企微标题栏因 ZOrderByOwner 导致宿主沉底、切回企微右上角短暂变白的问题。",
+                                                            "多端视觉与交互打磨：修复标题更新瞬时切换 WS_VISIBLE 引发的闪白与输入法打断风险、飞书前台来消息闪白与侧栏 17 DIP 图标模糊、悬停/托盘/弹窗圆角描边错位及 QQ 后台失活竞态。"
+                                                        ]
+                                          }
+                                      ]
+                     },
                      {
                          "tag":  "v1.4.0",
                          "name":  "Focus Window v1.4.0",
