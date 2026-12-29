@@ -1,8 +1,41 @@
 {
-    "latestTag":  "v1.4.3",
+    "latestTag":  "v1.4.4",
     "latestDownloadUrl":  "https://github.com/Oct1AtJoe/FocusWindow/releases/latest/download/FocusWindow.exe",
-    "generatedAt":  "2026-12-29T07:38:45Z",
+    "generatedAt":  "2026-12-29T09:33:05Z",
     "releases":  [
+                     {
+                         "tag":  "v1.4.4",
+                         "name":  "Focus Window v1.4.4",
+                         "publishedAt":  "2026-12-29T09:33:01Z",
+                         "date":  "2026-12-29",
+                         "url":  "https://github.com/Oct1AtJoe/FocusWindow/releases/tag/v1.4.4",
+                         "license":  "proprietary",
+                         "asset":  {
+                                       "name":  "FocusWindow.exe",
+                                       "size":  2257408,
+                                       "sha256":  "e9212d8e9c429c6b9108add5a8aed7d4ddfbefe2688b82305404ba7bfd40a64e",
+                                       "downloadUrl":  "https://github.com/Oct1AtJoe/FocusWindow/releases/download/v1.4.4/FocusWindow.exe"
+                                   },
+                         "sections":  [
+                                          {
+                                              "title":  "新增功能",
+                                              "items":  [
+                                                            "输入法组词态放行 Esc 与拦截开关（#34）：在嵌入客户端内中文输入法组词/选词期间按 Esc 自动放行，可直接取消候选词；同时在设置中新增「拦截 Esc 关闭窗口」开关，支持按个人习惯随时切换。",
+                                                            "设置窗口分页升级：设置弹窗升级为 3 段分页布局，常规、快捷键与更新管理分组更清晰。"
+                                                        ]
+                                          },
+                                          {
+                                              "title":  "问题修复",
+                                              "items":  [
+                                                            "钉钉窗口虚影抑制（#35）：修复钉钉接入后偶现鼠标穿透虚影伴生窗口残留的问题，同时保留钉钉正常工具弹窗交互不受影响。",
+                                                            "钉钉缩小窗口防闪黑：修复拖拽钉钉右下角缩小窗口时的整窗闪黑与覆盖层抖动问题，缩放画面保持连贯稳定。",
+                                                            "企业微信独立子窗标题栏隔离与三键对齐（#36）：修复企业微信接入后内部打开的独立子窗口标题栏被误隐藏的问题；同步将企业微信右上角三键覆盖高度收紧至 24 DIP，避免遮挡顶部功能区。",
+                                                            "混合 DPI 同屏拖动微信防闪烁（#36）：将异 DPI 副屏下微信嵌入容器固定锚定到显示器坐标系，消除 150% 缩放下同屏拖动时的画面抖动与闪烁。",
+                                                            "企业微信模态弹窗唤起透底修复：修复接入企业微信并打开「设置 / 添加」等弹窗后，被其他窗口遮挡再从任务栏唤回时宿主滞留后台、仅弹窗与遮罩浮在前景的问题。"
+                                                        ]
+                                          }
+                                      ]
+                     },
                      {
                          "tag":  "v1.4.3",
                          "name":  "Focus Window v1.4.3",
