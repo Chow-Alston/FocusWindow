@@ -1,8 +1,30 @@
 {
-    "latestTag":  "v1.4.4",
+    "latestTag":  "v1.4.5",
     "latestDownloadUrl":  "https://github.com/Oct1AtJoe/FocusWindow/releases/latest/download/FocusWindow.exe",
-    "generatedAt":  "2026-12-29T09:33:05Z",
+    "generatedAt":  "2026-12-29T12:33:06Z",
     "releases":  [
+                     {
+                         "tag":  "v1.4.5",
+                         "name":  "Focus Window v1.4.5",
+                         "publishedAt":  "2026-12-29T12:33:02Z",
+                         "date":  "2026-12-29",
+                         "url":  "https://github.com/Oct1AtJoe/FocusWindow/releases/tag/v1.4.5",
+                         "license":  "proprietary",
+                         "asset":  {
+                                       "name":  "FocusWindow.exe",
+                                       "size":  2287104,
+                                       "sha256":  "662b8f9c370dec0396dedbc02113dd96ba00239a96ad0d22f82bde2860d7bcbc",
+                                       "downloadUrl":  "https://github.com/Oct1AtJoe/FocusWindow/releases/download/v1.4.5/FocusWindow.exe"
+                                   },
+                         "sections":  [
+                                          {
+                                              "title":  "新增功能",
+                                              "items":  [
+                                                            "单账号独立全局呼出快捷键：支持为每个已接入的微信、QQ、飞书、钉钉与企业微信窗口单独绑定全局快捷键（入口：右键侧栏账号 →「修改备注与标识」→「呼出快捷键」）。 一键直达与再按收起：在任意软件、隐藏至托盘或后台被遮挡时按下即可直达目标账号（仅切换窗口、不自动代点会话）；前台停留在其他账号时直接切换；当前已在目标账号前台时再按一次自动收起至托盘（托盘不可用时最小化）。 冲突保护与零侵入录制：纯 Windows 官方热键注册，与全局「显示 / 隐藏快捷键」及其他账号热键双向防重拦截，点击「恢复默认编号」保留已有快捷键，取消弹窗完整回滚。 跨重启自动恢复与弹出释放：窗口弹出或关闭后立即释放系统热键；微信 / QQ / 飞书 / 钉钉新壳按稳定账号键跨重启精准恢复不串号，企业微信等无稳定账号键的窗口按接入顺序自动记忆恢复；账号右键菜单副标题同步展示已绑定的快捷键。"
+                                                        ]
+                                          }
+                                      ]
+                     },
                      {
                          "tag":  "v1.4.4",
                          "name":  "Focus Window v1.4.4",
