@@ -1,8 +1,33 @@
 {
-    "latestTag":  "v1.4.2",
+    "latestTag":  "v1.4.3",
     "latestDownloadUrl":  "https://github.com/Oct1AtJoe/FocusWindow/releases/latest/download/FocusWindow.exe",
-    "generatedAt":  "2026-12-29T05:09:00Z",
+    "generatedAt":  "2026-12-29T07:38:45Z",
     "releases":  [
+                     {
+                         "tag":  "v1.4.3",
+                         "name":  "Focus Window v1.4.3",
+                         "publishedAt":  "2026-12-29T07:38:41Z",
+                         "date":  "2026-12-29",
+                         "url":  "https://github.com/Oct1AtJoe/FocusWindow/releases/tag/v1.4.3",
+                         "license":  "proprietary",
+                         "asset":  {
+                                       "name":  "FocusWindow.exe",
+                                       "size":  2246656,
+                                       "sha256":  "e7ea23585a0163578e84f8ec8fb3a6716faca56ca164d13421b5d567d9a20214",
+                                       "downloadUrl":  "https://github.com/Oct1AtJoe/FocusWindow/releases/download/v1.4.3/FocusWindow.exe"
+                                   },
+                         "sections":  [
+                                          {
+                                              "title":  "问题修复",
+                                              "items":  [
+                                                            "微信 4.2 未读角标防误报：改为动态定位微信左侧栏聊天按钮角标区域，与用户头像底沿、通讯录图标及右侧会话列表精准隔离，彻底修复红/橙色系用户头像或置顶会话头像在无新消息时常驻假红点的问题。",
+                                                            "混合 DPI 微信 / 企业微信嵌入对齐（#32）：修复多屏不同缩放比例下嵌入微信与企业微信窗口的尺寸同步与对齐异常。",
+                                                            "企业微信筛选弹窗保活（#33）：修复企业微信嵌入后内部筛选弹窗弹出即关闭的问题，保证筛选交互正常停留。",
+                                                            "企业微信托盘右键菜单持久显示：修复企业微信接入后在任务栏托盘右键菜单闪烁即消失的问题；同时在宿主隐藏或停留在其他账号页时，右键企业微信托盘图标不再强拉宿主或误切标签页。"
+                                                        ]
+                                          }
+                                      ]
+                     },
                      {
                          "tag":  "v1.4.2",
                          "name":  "Focus Window v1.4.2",

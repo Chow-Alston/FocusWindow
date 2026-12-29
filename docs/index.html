@@ -139,8 +139,8 @@
         <ul class="hero-specs" aria-label="基本规格">
           <li>Windows 11 x64</li>
           <li>免安装</li>
-          <li id="hero-version">v1.4.2</li>
-          <li id="hero-size">2.13 MB</li>
+          <li id="hero-version">v1.4.3</li>
+          <li id="hero-size">2.14 MB</li>
         </ul>
 
         <div class="hero-actions">
@@ -264,7 +264,7 @@
         <div class="download-head">
           <div>
             <div class="version-line">
-              <strong class="version-tag" id="dl-version">v1.4.2</strong>
+              <strong class="version-tag" id="dl-version">v1.4.3</strong>
               <span class="pill-badge">最新版本</span>
               <span class="license-chip" id="dl-license">专有软件</span>
             </div>
@@ -273,7 +273,7 @@
               <span aria-hidden="true">·</span>
               <span id="dl-filename">FocusWindow.exe</span>
               <span aria-hidden="true">·</span>
-              <span>大小 <span id="dl-size">2,233,856 字节（2.13 MB）</span></span>
+              <span>大小 <span id="dl-size">2,246,656 字节（2.14 MB）</span></span>
             </p>
           </div>
 
@@ -284,7 +284,7 @@
                 <polyline points="7.5 11 12 15.5 16.5 11"/>
                 <path d="M5 19h14"/>
               </svg>
-              <span id="dl-primary-label">下载 v1.4.2</span>
+              <span id="dl-primary-label">下载 v1.4.3</span>
             </a>
             <a class="btn btn-secondary" href="https://github.com/Oct1AtJoe/FocusWindow/releases" target="_blank" rel="noopener noreferrer">全部历史 Releases</a>
           </div>
@@ -292,7 +292,7 @@
 
         <div class="hash-row">
           <span class="hash-label">SHA-256</span>
-          <code class="hash-value" id="latest-sha256">c2f438b1fa032acf7c0360b27d1f829711c9be923784e6dde34458ff8308eb71</code>
+          <code class="hash-value" id="latest-sha256">e7ea23585a0163578e84f8ec8fb3a6716faca56ca164d13421b5d567d9a20214</code>
           <span class="copy">
             <button type="button" class="copy-button" command="--copy" commandfor="latest-sha256" aria-label="复制最新版本的 SHA-256 校验值">
               <svg class="icon icon-copy" viewBox="0 0 24 24" aria-hidden="true">
@@ -341,32 +341,23 @@
           <details class="release-item" open>
             <summary>
               <span class="rel-summary-main">
-                <span class="rel-tag">v1.4.2</span>
+                <span class="rel-tag">v1.4.3</span>
                 <span class="rel-date">2026-12-29</span>
                 <span class="license-chip">专有</span>
               </span>
-              <span class="rel-size">2.13 MB</span>
+              <span class="rel-size">2.14 MB</span>
             </summary>
             <div class="rel-body">
-              <h4 class="rel-sec-title">新增功能</h4>
+              <h4 class="rel-sec-title">问题修复</h4>
               <ul class="rel-bullets">
-                <li>全局显示 / 隐藏快捷键（老板键）（#27）：默认关闭、不抢占系统热键；可在「设置 → 显示 / 隐藏快捷键」中录制任意「修饰键 + 主键」组合（至少包含 Ctrl / Alt / Shift / Win 之一），支持一键 &#215; 或 BackSpace / Delete 清除。前台可见时一键收起至托盘，后台/托盘/最小化时一键唤起并置前。</li>
-              </ul>
-              <h4 class="rel-sec-title">企业微信体验修复</h4>
-              <ul class="rel-bullets">
-                <li>浅色主题输入框白底白字修复（#28）：按当前实际前台窗口按需开关顶层 Glass Sheet，彻底消除 Focus Window 浅色主题下企业微信输入框文字不可见问题。</li>
-                <li>自扩宽越界与开合闪烁修复（#31）：支持非最大化状态下点击「查找聊天记录 / 群公告 / 群看板 / 展开左侧栏」时宿主跟随扩缩（触达屏幕右缘自动左移、顶满时钳制回贴），最大化下保持外框占满贴回；并通过释放锁后同步轻路径与无擦除清 Rgn 彻底消除开合整窗闪烁。</li>
-                <li>侧栏头像校准：精确对齐企业微信宽/窄侧栏头像裁剪坐标。</li>
-              </ul>
-              <h4 class="rel-sec-title">微信 / 钉钉 / 跨屏与界面优化</h4>
-              <ul class="rel-bullets">
-                <li>过滤图片预览窗与单 PID 去重（#29）：忽略微信/钉钉图片、视频、文件预览窗及非主窗，并对单主窗平台按同 PID 去重，同时修复冷启动与重接时的异步探测竞态。</li>
-                <li>多屏异 DPI 跨屏适配（#30）：为 PMv2 内嵌客户端增加顶层无感 DPI 同步脉冲，修复在不同缩放比例显示器间拖动微信/飞书时的放大裁切与拖拽布局错位。</li>
-                <li>顶栏覆盖层与侧边栏细节：对齐微信 4.2.x 右上角覆盖层高度（32 DIP）与最小化覆盖层明暗悬停色；收起侧边栏时「仅看未读且无未读」提示改为上下两行（矢量对勾 +「无未读」），修复窄栏文字裁切。</li>
+                <li>微信 4.2 未读角标防误报：改为动态定位微信左侧栏聊天按钮角标区域，与用户头像底沿、通讯录图标及右侧会话列表精准隔离，彻底修复红/橙色系用户头像或置顶会话头像在无新消息时常驻假红点的问题。</li>
+                <li>混合 DPI 微信 / 企业微信嵌入对齐（#32）：修复多屏不同缩放比例下嵌入微信与企业微信窗口的尺寸同步与对齐异常。</li>
+                <li>企业微信筛选弹窗保活（#33）：修复企业微信嵌入后内部筛选弹窗弹出即关闭的问题，保证筛选交互正常停留。</li>
+                <li>企业微信托盘右键菜单持久显示：修复企业微信接入后在任务栏托盘右键菜单闪烁即消失的问题；同时在宿主隐藏或停留在其他账号页时，右键企业微信托盘图标不再强拉宿主或误切标签页。</li>
               </ul>
               <p class="rel-footer-links">
-                <span>SHA-256：<code>c2f438b1fa032acf7c0360b27d1f829711c9be923784e6dde34458ff8308eb71</code></span>
-                <a class="text-link" href="https://github.com/Oct1AtJoe/FocusWindow/releases/tag/v1.4.2" target="_blank" rel="noopener noreferrer">查看该版本 Release</a>
+                <span>SHA-256：<code>e7ea23585a0163578e84f8ec8fb3a6716faca56ca164d13421b5d567d9a20214</code></span>
+                <a class="text-link" href="https://github.com/Oct1AtJoe/FocusWindow/releases/tag/v1.4.3" target="_blank" rel="noopener noreferrer">查看该版本 Release</a>
               </p>
             </div>
           </details>
