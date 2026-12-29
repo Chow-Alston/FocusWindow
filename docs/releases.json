@@ -1,8 +1,46 @@
 {
-    "latestTag":  "v1.4.1",
+    "latestTag":  "v1.4.2",
     "latestDownloadUrl":  "https://github.com/Oct1AtJoe/FocusWindow/releases/latest/download/FocusWindow.exe",
-    "generatedAt":  "2026-12-28T15:01:42Z",
+    "generatedAt":  "2026-12-29T05:09:00Z",
     "releases":  [
+                     {
+                         "tag":  "v1.4.2",
+                         "name":  "Focus Window v1.4.2",
+                         "publishedAt":  "2026-12-29T05:08:56Z",
+                         "date":  "2026-12-29",
+                         "url":  "https://github.com/Oct1AtJoe/FocusWindow/releases/tag/v1.4.2",
+                         "license":  "proprietary",
+                         "asset":  {
+                                       "name":  "FocusWindow.exe",
+                                       "size":  2233856,
+                                       "sha256":  "c2f438b1fa032acf7c0360b27d1f829711c9be923784e6dde34458ff8308eb71",
+                                       "downloadUrl":  "https://github.com/Oct1AtJoe/FocusWindow/releases/download/v1.4.2/FocusWindow.exe"
+                                   },
+                         "sections":  [
+                                          {
+                                              "title":  "新增功能",
+                                              "items":  [
+                                                            "全局显示 / 隐藏快捷键（老板键）（#27）：默认关闭、不抢占系统热键；可在「设置 → 显示 / 隐藏快捷键」中录制任意「修饰键 + 主键」组合（至少包含 Ctrl / Alt / Shift / Win 之一），支持一键 × 或 BackSpace / Delete 清除。前台可见时一键收起至托盘，后台/托盘/最小化时一键唤起并置前。"
+                                                        ]
+                                          },
+                                          {
+                                              "title":  "企业微信体验修复",
+                                              "items":  [
+                                                            "浅色主题输入框白底白字修复（#28）：按当前实际前台窗口按需开关顶层 Glass Sheet，彻底消除 Focus Window 浅色主题下企业微信输入框文字不可见问题。",
+                                                            "自扩宽越界与开合闪烁修复（#31）：支持非最大化状态下点击「查找聊天记录 / 群公告 / 群看板 / 展开左侧栏」时宿主跟随扩缩（触达屏幕右缘自动左移、顶满时钳制回贴），最大化下保持外框占满贴回；并通过释放锁后同步轻路径与无擦除清 Rgn 彻底消除开合整窗闪烁。",
+                                                            "侧栏头像校准：精确对齐企业微信宽/窄侧栏头像裁剪坐标。"
+                                                        ]
+                                          },
+                                          {
+                                              "title":  "微信 / 钉钉 / 跨屏与界面优化",
+                                              "items":  [
+                                                            "过滤图片预览窗与单 PID 去重（#29）：忽略微信/钉钉图片、视频、文件预览窗及非主窗，并对单主窗平台按同 PID 去重，同时修复冷启动与重接时的异步探测竞态。",
+                                                            "多屏异 DPI 跨屏适配（#30）：为 PMv2 内嵌客户端增加顶层无感 DPI 同步脉冲，修复在不同缩放比例显示器间拖动微信/飞书时的放大裁切与拖拽布局错位。",
+                                                            "顶栏覆盖层与侧边栏细节：对齐微信 4.2.x 右上角覆盖层高度（32 DIP）与最小化覆盖层明暗悬停色；收起侧边栏时「仅看未读且无未读」提示改为上下两行（矢量对勾 +「无未读」），修复窄栏文字裁切。"
+                                                        ]
+                                          }
+                                      ]
+                     },
                      {
                          "tag":  "v1.4.1",
                          "name":  "Focus Window v1.4.1",
