@@ -1043,7 +1043,22 @@ kbd {
 .dl-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
+  align-items: center;
+  gap: 10px 14px;
+}
+
+.dl-actions .text-link {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 36px;
+  font-size: 13.5px;
+  white-space: nowrap;
+}
+
+@media (pointer: coarse) {
+  .dl-actions .text-link {
+    min-block-size: 44px;
+  }
 }
 
 .hash-row,

@@ -260,7 +260,7 @@ if ($items.Count -eq 0) {
 
 $payload = [PSCustomObject]@{
     latestTag = $items[0].tag
-    latestDownloadUrl = "https://github.com/$Repo/releases/latest/download/FocusWindow.exe"
+    latestDownloadUrl = "https://dl.jinribeiwang.icu/latest/FocusWindow.exe"
     generatedAt = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
     releases = $items.ToArray()
 }

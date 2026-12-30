@@ -240,6 +240,11 @@
       setText('dl-primary-label', `下载 ${latest.tag}`);
       setText('latest-sha256', latest.asset.sha256);
 
+      const primaryBtn = document.getElementById('dl-primary-btn');
+      if (primaryBtn && typeof latest.tag === 'string' && /^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(latest.tag)) {
+        primaryBtn.href = `https://dl.jinribeiwang.icu/releases/${latest.tag}/FocusWindow.exe`;
+      }
+
       const dateNode = document.getElementById('dl-date');
       if (dateNode) {
         dateNode.textContent = latest.date;

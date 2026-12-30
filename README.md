@@ -16,7 +16,7 @@
 <p>
   <a href="https://oct1atjoe.github.io/FocusWindow/"><strong>官方网站</strong></a>
   &nbsp;·&nbsp;
-  <a href="https://github.com/Oct1AtJoe/FocusWindow/releases/latest/download/FocusWindow.exe"><strong>直接下载 EXE</strong></a>
+  <a href="https://dl.jinribeiwang.icu/latest/FocusWindow.exe"><strong>直接下载 EXE</strong></a>
   &nbsp;·&nbsp;
   <a href="https://github.com/Oct1AtJoe/FocusWindow/releases">历史版本与更新日志</a>
   &nbsp;·&nbsp;
@@ -50,7 +50,7 @@
 ## 快速上手
 
 1. **前置准备（单实例运行）**：先从其他窗口管理器弹出需要接入的微信、QQ、飞书、钉钉或企业微信主窗口；切换 Focus Window 版本时请先从托盘或设置中退出旧版，同一时间仅运行一个实例。
-2. **下载并运行**：前往 [Focus Window 官网](https://oct1atjoe.github.io/FocusWindow/#download) 或 [GitHub Releases](https://github.com/Oct1AtJoe/FocusWindow/releases/latest) 下载 `FocusWindow.exe`，放入任意可写目录直接启动，并登录你的微信、QQ、飞书、钉钉或企业微信账号。
+2. **下载并运行**：通过上方「直接下载 EXE」（默认走国内加速镜像）或前往 [Focus Window 官网](https://oct1atjoe.github.io/FocusWindow/#download) / [GitHub Releases 备用下载](https://github.com/Oct1AtJoe/FocusWindow/releases/latest) 下载 `FocusWindow.exe`，放入任意可写目录直接启动，并登录你的微信、QQ、飞书、钉钉或企业微信账号。
 3. **空态一键接入与「添加账号」单选接入**：程序默认不自动收纳窗口，左侧边栏仅显示已接入窗口（零占位）。当尚未接入任何窗口且后台发现已打开的微信、QQ、飞书、钉钉或企业微信主窗口（飞书文档与会议窗口会自动区分，不会误收）时，右侧空态会直接显示 **「一键接入 (N)」** 与 **「添加账号」**（可单独挑选窗口、重试接入失败项，或点击弹窗内的对应平台卡直接启动客户端；未检测到安装路径时可手动指定主程序，能否多开由客户端自身决定）。如需启动时自动收纳，可在「设置」中开启「启动时自动接入候选窗口」。
 4. **弹出即移除、收起至托盘与精简悬停浮层**：已接入账号弹出后会恢复独立窗口并立即从左侧边栏移除。点击右上角关闭按钮可将管理器收至系统托盘。有未读时悬停托盘图标会弹出精简未读浮层（只显示各账号行未读数，无总标题，未知条数显示「新消息」，超过 99 显示 `99+`），单击或双击直达对应账号；托盘右键同样区分 **「恢复窗口」**（保留当前账号与会话）与按账号列出的 **「未读消息」** 快捷项，也可切换主题或 **「退出并恢复所有窗口」**。
 5. **自定义备注、排序与侧栏标识**：已接入账号支持拖拽排序与右键菜单（切换、修改备注与标识、移到首位、弹出窗口）。右键打开 **「修改备注与标识」**，可在 **使用头像 / 备注首字（6 色色盘）/ 本地头像** 间三选一，并可随时恢复默认编号。
