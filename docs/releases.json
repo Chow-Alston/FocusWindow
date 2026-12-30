@@ -1,8 +1,41 @@
 {
-    "latestTag":  "v1.4.5",
+    "latestTag":  "v1.4.6",
     "latestDownloadUrl":  "https://github.com/Oct1AtJoe/FocusWindow/releases/latest/download/FocusWindow.exe",
-    "generatedAt":  "2026-12-29T12:33:06Z",
+    "generatedAt":  "2026-12-30T07:19:11Z",
     "releases":  [
+                     {
+                         "tag":  "v1.4.6",
+                         "name":  "Focus Window v1.4.6",
+                         "publishedAt":  "2026-12-30T07:19:06Z",
+                         "date":  "2026-12-30",
+                         "url":  "https://github.com/Oct1AtJoe/FocusWindow/releases/tag/v1.4.6",
+                         "license":  "proprietary",
+                         "asset":  {
+                                       "name":  "FocusWindow.exe",
+                                       "size":  2328576,
+                                       "sha256":  "2fcf63ec026bfa9dca08575ad85f0ecdb40b8023632ad70adef942167dfc47d5",
+                                       "downloadUrl":  "https://github.com/Oct1AtJoe/FocusWindow/releases/download/v1.4.6/FocusWindow.exe"
+                                   },
+                         "sections":  [
+                                          {
+                                              "title":  "新功能",
+                                              "items":  [
+                                                            "本地匿名未读状态接口与跨进程唤醒切号：在「设置 → 窗口与键位」新增默认关闭的「本地未读状态接口」开关，开启后仅在状态变化时原子写入纯匿名 %APPDATA%\\FocusWindow\\status.json（仅含平台类型、匿名账号 ID、同平台序号、未读数/红点与激活态，绝不含聊天正文、账号昵称、用户备注或头像，关闭或退出时自动清理）；同步扩展 FocusWindow.Activate 消息支持按账号 ID 跨权限唤醒并精准切号，便于 Fly Island / 岛仔等桌面灵动岛工具对接。",
+                                                            "深浅主题同步灵动岛 Toast 提示：升级窗口内提示条为分层预乘透明灵动岛胶囊样式，按提示语义区分配色与微光状态点，消除深色模式白底/圆角瑕疵并支持进退场动效与系统减弱动画设置。"
+                                                        ]
+                                          },
+                                          {
+                                              "title":  "体验优化与问题修复",
+                                              "items":  [
+                                                            "全平台纯红点通知降噪：无具体数字且无原生托盘/窗口闪动的纯红点（如朋友圈或免打扰会话红点）仅在侧栏安静显示红点提示，不再计入任务栏未读总数或触发托盘图标闪烁；收到带数字未读或原生闪动时照常即时提醒。",
+                                                            "企业飞书自定义企业标题发现（#39）：通过异步 UIA 外壳校验识别将窗口标题改为企业名称的官方飞书主窗口，解决企业飞书无法被扫描接入的问题。",
+                                                            "微信 3.9 嵌入错位边框与角标优化（#37）：嵌入微信 3.9（WeChatMainWndForPC）时压制并恢复其 popupshadow 伴生阴影层消除错位外框，同时跳过仅适用于 4.x 的 UIA 角标扫描以提升旧版微信未读刷新响应。",
+                                                            "微信首次接入头像识别与补采：修复微信先登录后首次接入、多开接入或弹出重接时偶发头像未显示的问题；补充接入后 250ms 稳定期补采、微信 4.2 有锚与无锚严格安全回退，以及单次探测超时后的旧请求失效保护与自动重试。",
+                                                            "跨进程采样防死锁与重入输入保序：修复跨进程 PrintWindow 采样与宿主暂停等待互等阻塞导致的偶发切号/退出迟滞，以及主窗口消息重入期间偶发丢失点击或命令的问题。"
+                                                        ]
+                                          }
+                                      ]
+                     },
                      {
                          "tag":  "v1.4.5",
                          "name":  "Focus Window v1.4.5",

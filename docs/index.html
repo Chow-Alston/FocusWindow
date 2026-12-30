@@ -139,8 +139,8 @@
         <ul class="hero-specs" aria-label="基本规格">
           <li>Windows 11 x64</li>
           <li>免安装</li>
-          <li id="hero-version">v1.4.5</li>
-          <li id="hero-size">2.18 MB</li>
+          <li id="hero-version">v1.4.6</li>
+          <li id="hero-size">2.22 MB</li>
         </ul>
 
         <div class="hero-actions">
@@ -264,16 +264,16 @@
         <div class="download-head">
           <div>
             <div class="version-line">
-              <strong class="version-tag" id="dl-version">v1.4.5</strong>
+              <strong class="version-tag" id="dl-version">v1.4.6</strong>
               <span class="pill-badge">最新版本</span>
               <span class="license-chip" id="dl-license">专有软件</span>
             </div>
             <p class="dl-meta">
-              <span>发布日期 <time id="dl-date" datetime="2026-12-29">2026-12-29</time></span>
+              <span>发布日期 <time id="dl-date" datetime="2026-12-30">2026-12-30</time></span>
               <span aria-hidden="true">·</span>
               <span id="dl-filename">FocusWindow.exe</span>
               <span aria-hidden="true">·</span>
-              <span>大小 <span id="dl-size">2,287,104 字节（2.18 MB）</span></span>
+              <span>大小 <span id="dl-size">2,328,576 字节（2.22 MB）</span></span>
             </p>
           </div>
 
@@ -284,7 +284,7 @@
                 <polyline points="7.5 11 12 15.5 16.5 11"/>
                 <path d="M5 19h14"/>
               </svg>
-              <span id="dl-primary-label">下载 v1.4.5</span>
+              <span id="dl-primary-label">下载 v1.4.6</span>
             </a>
             <a class="btn btn-secondary" href="https://github.com/Oct1AtJoe/FocusWindow/releases" target="_blank" rel="noopener noreferrer">全部历史 Releases</a>
           </div>
@@ -292,7 +292,7 @@
 
         <div class="hash-row">
           <span class="hash-label">SHA-256</span>
-          <code class="hash-value" id="latest-sha256">662b8f9c370dec0396dedbc02113dd96ba00239a96ad0d22f82bde2860d7bcbc</code>
+          <code class="hash-value" id="latest-sha256">2fcf63ec026bfa9dca08575ad85f0ecdb40b8023632ad70adef942167dfc47d5</code>
           <span class="copy">
             <button type="button" class="copy-button" command="--copy" commandfor="latest-sha256" aria-label="复制最新版本的 SHA-256 校验值">
               <svg class="icon icon-copy" viewBox="0 0 24 24" aria-hidden="true">
@@ -341,20 +341,29 @@
           <details class="release-item" open>
             <summary>
               <span class="rel-summary-main">
-                <span class="rel-tag">v1.4.5</span>
-                <span class="rel-date">2026-12-29</span>
+                <span class="rel-tag">v1.4.6</span>
+                <span class="rel-date">2026-12-30</span>
                 <span class="license-chip">专有</span>
               </span>
-              <span class="rel-size">2.18 MB</span>
+              <span class="rel-size">2.22 MB</span>
             </summary>
             <div class="rel-body">
-              <h4 class="rel-sec-title">新增功能</h4>
+              <h4 class="rel-sec-title">新功能</h4>
               <ul class="rel-bullets">
-                <li>单账号独立全局呼出快捷键：支持为每个已接入的微信、QQ、飞书、钉钉与企业微信窗口单独绑定全局快捷键（入口：右键侧栏账号 →「修改备注与标识」→「呼出快捷键」）。 一键直达与再按收起：在任意软件、隐藏至托盘或后台被遮挡时按下即可直达目标账号（仅切换窗口、不自动代点会话）；前台停留在其他账号时直接切换；当前已在目标账号前台时再按一次自动收起至托盘（托盘不可用时最小化）。 冲突保护与零侵入录制：纯 Windows 官方热键注册，与全局「显示 / 隐藏快捷键」及其他账号热键双向防重拦截，点击「恢复默认编号」保留已有快捷键，取消弹窗完整回滚。 跨重启自动恢复与弹出释放：窗口弹出或关闭后立即释放系统热键；微信 / QQ / 飞书 / 钉钉新壳按稳定账号键跨重启精准恢复不串号，企业微信等无稳定账号键的窗口按接入顺序自动记忆恢复；账号右键菜单副标题同步展示已绑定的快捷键。</li>
+                <li>本地匿名未读状态接口与跨进程唤醒切号：在「设置 → 窗口与键位」新增默认关闭的「本地未读状态接口」开关，开启后仅在状态变化时原子写入纯匿名 %APPDATA%\FocusWindow\status.json（仅含平台类型、匿名账号 ID、同平台序号、未读数/红点与激活态，绝不含聊天正文、账号昵称、用户备注或头像，关闭或退出时自动清理）；同步扩展 FocusWindow.Activate 消息支持按账号 ID 跨权限唤醒并精准切号，便于 Fly Island / 岛仔等桌面灵动岛工具对接。</li>
+                <li>深浅主题同步灵动岛 Toast 提示：升级窗口内提示条为分层预乘透明灵动岛胶囊样式，按提示语义区分配色与微光状态点，消除深色模式白底/圆角瑕疵并支持进退场动效与系统减弱动画设置。</li>
+              </ul>
+              <h4 class="rel-sec-title">体验优化与问题修复</h4>
+              <ul class="rel-bullets">
+                <li>全平台纯红点通知降噪：无具体数字且无原生托盘/窗口闪动的纯红点（如朋友圈或免打扰会话红点）仅在侧栏安静显示红点提示，不再计入任务栏未读总数或触发托盘图标闪烁；收到带数字未读或原生闪动时照常即时提醒。</li>
+                <li>企业飞书自定义企业标题发现（#39）：通过异步 UIA 外壳校验识别将窗口标题改为企业名称的官方飞书主窗口，解决企业飞书无法被扫描接入的问题。</li>
+                <li>微信 3.9 嵌入错位边框与角标优化（#37）：嵌入微信 3.9（WeChatMainWndForPC）时压制并恢复其 popupshadow 伴生阴影层消除错位外框，同时跳过仅适用于 4.x 的 UIA 角标扫描以提升旧版微信未读刷新响应。</li>
+                <li>微信首次接入头像识别与补采：修复微信先登录后首次接入、多开接入或弹出重接时偶发头像未显示的问题；补充接入后 250ms 稳定期补采、微信 4.2 有锚与无锚严格安全回退，以及单次探测超时后的旧请求失效保护与自动重试。</li>
+                <li>跨进程采样防死锁与重入输入保序：修复跨进程 PrintWindow 采样与宿主暂停等待互等阻塞导致的偶发切号/退出迟滞，以及主窗口消息重入期间偶发丢失点击或命令的问题。</li>
               </ul>
               <p class="rel-footer-links">
-                <span>SHA-256：<code>662b8f9c370dec0396dedbc02113dd96ba00239a96ad0d22f82bde2860d7bcbc</code></span>
-                <a class="text-link" href="https://github.com/Oct1AtJoe/FocusWindow/releases/tag/v1.4.5" target="_blank" rel="noopener noreferrer">查看该版本 Release</a>
+                <span>SHA-256：<code>2fcf63ec026bfa9dca08575ad85f0ecdb40b8023632ad70adef942167dfc47d5</code></span>
+                <a class="text-link" href="https://github.com/Oct1AtJoe/FocusWindow/releases/tag/v1.4.6" target="_blank" rel="noopener noreferrer">查看该版本 Release</a>
               </p>
             </div>
           </details>
