@@ -1,0 +1,31 @@
+name: Windows workspace build
+on:
+  push:
+    branches: ['feature/unified-workspace']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check Rust source
+        run: cargo check --locked --all-targets
+      - name: Run non-interactive unit tests
+        run: cargo test --locked --bin FocusWindow workspace::tests
+      - name: Build release executable
+        run: cargo build --locked --release --bin FocusWindow
+      - name: Hash
+        shell: pwsh
+        run: |
+          $hash = (Get-FileHash target/release/FocusWindow.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  FocusWindow.exe" | Set-Content -Encoding ascii target/release/FocusWindow.exe.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FocusWindow-workspace-win-x64-preview
+          path: |
+            target/release/FocusWindow.exe
+            target/release/FocusWindow.exe.sha256
+          if-no-files-found: error
