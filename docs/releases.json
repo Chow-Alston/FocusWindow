@@ -1,8 +1,44 @@
 {
-    "latestTag":  "v1.4.6",
+    "latestTag":  "v1.4.7",
     "latestDownloadUrl":  "https://dl.jinribeiwang.icu/latest/FocusWindow.exe",
-    "generatedAt":  "2026-12-30T07:19:11Z",
+    "generatedAt":  "2026-12-31T09:05:39Z",
     "releases":  [
+                     {
+                         "tag":  "v1.4.7",
+                         "name":  "Focus Window v1.4.7",
+                         "publishedAt":  "2026-12-31T09:05:35Z",
+                         "date":  "2026-12-31",
+                         "url":  "https://github.com/Oct1AtJoe/FocusWindow/releases/tag/v1.4.7",
+                         "license":  "proprietary",
+                         "asset":  {
+                                       "name":  "FocusWindow.exe",
+                                       "size":  2533376,
+                                       "sha256":  "0c6b8068b57e2d3731c4b1f83a91786f231f56c5b3698700d1f675e241e97907",
+                                       "downloadUrl":  "https://github.com/Oct1AtJoe/FocusWindow/releases/download/v1.4.7/FocusWindow.exe"
+                                   },
+                         "sections":  [
+                                          {
+                                              "title":  "新功能",
+                                              "items":  [
+                                                            "窗口拖拽归集与拖出独立（#40）：支持直接将微信、QQ、飞书、钉钉、企业微信主窗口拖入 FocusWindow 侧栏快速归集，或从侧栏拖出独立为普通窗口，提供流畅拖入光框动效与统一 8 DIP 界面圆角。",
+                                                            "宿主原生窗口置顶开关（#43）：侧栏与托盘新增窗口置顶切换，弹出独立窗口时自动还原原置顶状态；灵动岛 Toast 随宿主移动同步跟随。",
+                                                            "快捷键最小化到任务栏选项（#44）：支持配置全局显隐快捷键按最小化到任务栏方式隐藏窗口。",
+                                                            "自更新 Cloudflare 镜像优先：应用内检查更新与下载优先使用 Cloudflare 加速镜像，异常时自动回退 GitHub 官方源。",
+                                                            "五端视口外未读会话滚入定位：点击有未读账号或托盘提醒时，支持微信、QQ、飞书、钉钉、企业微信在列表视口外通过有限次消息 Tab 双击将未读会话滚入视口并精准切入。"
+                                                        ]
+                                          },
+                                          {
+                                              "title":  "体验优化与问题修复",
+                                              "items":  [
+                                                            "微信 4.x 负坐标异 DPI 副屏显示修复：修复右侧高分主屏搭配左侧或上方负坐标低分副屏（如 3.1K + 1080p）时微信 4.x 缩成 1/4 的问题，采用无框顶层贴合、DWM 精准裁边、宿主锚定跟随拖动、静态幕布无闪烁切号与完整脱离复原，普通屏幕保持原嵌入方式不变。",
+                                                            "飞书与钉钉交互及提醒优化：飞书未读定位改用左文档预取、窄条带红点预筛与 TSF 脉冲协调消除切入掉帧；钉钉修复遮挡态托盘漏闪，并以微步滚轮与缓存列表实现丝滑滚动。",
+                                                            "微信 4.2 角标与纯红点降噪完善：收紧微信 4.2 角标采样区域、完善纯红点托盘静默与弹出后任务栏图标刷新。",
+                                                            "拖拽、切号与模态切换零闪烁优化：优化宿主与客户端拖拽跟随、模态遮罩交接、QQ/Chromium 显示与 TSF 脉冲离屏隔离，并收紧外部拖入候选窗过滤规则避免误触发附属弹窗。",
+                                                            "稳定性与托盘提醒修复：修复宿主可见失焦时托盘切号未等待旧窗 PrintWindow 排空的问题、企业微信黑帧撕裂误清未读计数问题，以及单帧 Badge::None 误杀 SHELLHOOK 刚触发闪烁的问题。"
+                                                        ]
+                                          }
+                                      ]
+                     },
                      {
                          "tag":  "v1.4.6",
                          "name":  "Focus Window v1.4.6",
