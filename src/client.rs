@@ -2881,6 +2881,7 @@ pub(crate) fn extract_avatar(
 }
 
 impl Avatar {
+    pub fn source_side(&self) -> usize { self.side }
     pub fn is_achromatic(&self) -> bool {
         if self.side == 0 || self.pixels.len() < self.side * self.side * 4 {
             return true;
@@ -2904,6 +2905,13 @@ impl Avatar {
     }
 
     pub fn circle(&self, dim: usize) -> Vec<u8> {
+        // Pre-filter high-resolution sources before the final bicubic circular mask.
+        // This avoids sampling only 16 source pixels when reducing a 640px avatar to 40px.
+        if dim > 0 && self.side > dim.saturating_mul(2) {
+            let side = dim * 2;
+            let pixels = ui::downsample_premul(&self.pixels, self.side as u32, self.side as u32, side as u32, side as u32);
+            return Avatar { side, pixels }.circle(dim);
+        }
         let src_w = self.side;
         let src = &self.pixels;
         let side = src_w as f32 * 0.96;
@@ -3163,17 +3171,27 @@ fn explicit_qq_number(value: &str) -> Option<&str> {
     None
 }
 unsafe fn qq_hd_avatar(number: &str) -> Option<Avatar> {
-    let bytes = updater::qq_avatar_bytes(number)?;
-    let (w, h, raw) = ui::decode_png_premul(&bytes)?;
-    if w.min(h) < 128 || w.max(h) > 1024 { return None; }
-    let side = w.min(h) as usize;
-    let (ox, oy) = ((w as usize-side)/2, (h as usize-side)/2);
-    let mut pixels = Vec::with_capacity(side*side*4);
-    for y in oy..oy+side {
-        let at = (y*w as usize+ox)*4;
-        pixels.extend_from_slice(&raw[at..at+side*4]);
+    let mut best: Option<((u32, usize), Avatar)> = None;
+    for bytes in updater::qq_avatar_candidates(number) {
+        let Some((w, h, raw)) = ui::decode_png_premul(&bytes) else { continue };
+        if w.min(h) < 100 { continue; }
+        let side = w.min(h) as usize;
+        let rank = (side as u32, bytes.len());
+        if best.as_ref().is_some_and(|(score, _)| *score >= rank) { continue; }
+        let (ox, oy) = ((w as usize-side)/2, (h as usize-side)/2);
+        let mut pixels = Vec::with_capacity(side*side*4);
+        for y in oy..oy+side {
+            let at = (y*w as usize+ox)*4;
+            pixels.extend_from_slice(&raw[at..at+side*4]);
+        }
+        // Keep ample source detail for DPI-aware sidebar rendering, without retaining 64 MiB per account.
+        let stored = side.min(1024);
+        if stored < side {
+            pixels = ui::downsample_premul(&pixels, side as u32, side as u32, stored as u32, stored as u32);
+        }
+        best = Some((rank, Avatar { side: stored, pixels }));
     }
-    Some(Avatar { side, pixels })
+    best.map(|(_, avatar)| avatar)
 }
 // 仅通过 Windows 标准 UIA 读取窗口左上角头像按钮的公开 Name 与头像小区域，绝不读进程内存或聊天内容。
 unsafe fn probe_account(
@@ -3182,14 +3200,14 @@ unsafe fn probe_account(
     kind: Kind,
     want_avatar: bool,
     allow_screen: bool,
-) -> Option<(Option<String>, Option<Avatar>)> {
+) -> Option<(Option<String>, Option<Avatar>, Option<String>)> {
     use windows::Win32::System::Variant::VariantClear;
     use windows::Win32::UI::Accessibility::{
         TreeScope_Descendants, UIA_ButtonControlTypeId, UIA_ClassNamePropertyId,
         UIA_ControlTypePropertyId, UIA_ImageControlTypeId,
     };
     let fallback = || if kind == Kind::WeChat && want_avatar {
-        wechat_visible_avatar(hwnd, allow_screen).map(|a| (None, Some(a)))
+        wechat_visible_avatar(hwnd, allow_screen).map(|a| (None, Some(a), None))
     } else { None };
     let Ok(root) = uia.ElementFromHandle(windows::Win32::Foundation::HWND(hwnd)) else { return fallback(); };
     let find_by_class = |el: &windows::Win32::UI::Accessibility::IUIAutomationElement,
@@ -3222,7 +3240,7 @@ unsafe fn probe_account(
         .ok()
         .and_then(|s| parse_account_name(kind, &s.to_string()));
     if !want_avatar {
-        return Some((account, None));
+        return Some((account, None, None));
     }
     // QQ 优先定位头像容器内的纯图像子元素，避开外层容器角落的状态图标；微信直接取 ContactHeadView。
     let avatar_rect = if kind == Kind::Qq {
@@ -3241,12 +3259,25 @@ unsafe fn probe_account(
         target.CurrentBoundingRectangle().ok()
     };
     let mut avatar = avatar_rect.and_then(|br| capture_avatar_from_rect(hwnd, kind, br, allow_screen));
+    let mut qq_number = None;
     if kind == Kind::Qq {
-        let help = target.CurrentHelpText().ok().map(|v| v.to_string()).unwrap_or_default();
-        let name = target.CurrentName().ok().map(|v| v.to_string()).unwrap_or_default();
-        if let Some(n) = explicit_qq_number(&help).or_else(|| explicit_qq_number(&name)) {
-            if let Some(hd) = qq_hd_avatar(n) { avatar = Some(hd); }
+        let mut numbers = Vec::<String>::new();
+        // Inspect only the own profile card and its own avatar, never contacts or chat rows.
+        let mut nodes = vec![target.clone()];
+        if let Some(card) = find_by_class(&root, "user-profile-card topbar-profile") {
+            nodes.push(card);
         }
+        for node in nodes {
+            if node.CurrentProcessId().ok() != root.CurrentProcessId().ok() { continue; }
+            let help = node.CurrentHelpText().ok().map(|v| v.to_string()).unwrap_or_default();
+            let name = node.CurrentName().ok().map(|v| v.to_string()).unwrap_or_default();
+            for value in [&help, &name] {
+                if let Some(n) = explicit_qq_number(value) {
+                    if !numbers.iter().any(|old| old == n) { numbers.push(n.to_owned()); }
+                }
+            }
+        }
+        if numbers.len() == 1 { qq_number = numbers.pop(); }
     }
     if avatar.is_some() && kind == Kind::WeChat
         && (target.CurrentBoundingRectangle().ok() != avatar_rect
@@ -3257,8 +3288,8 @@ unsafe fn probe_account(
     if avatar.is_none() && kind == Kind::WeChat && want_avatar {
         avatar = wechat_visible_avatar(hwnd, allow_screen);
     }
-    if account.is_none() && avatar.is_none() { return None; }
-    Some((account, avatar))
+    if account.is_none() && avatar.is_none() && qq_number.is_none() { return None; }
+    Some((account, avatar, qq_number))
 }
 
 unsafe fn find_by_str_prop(
@@ -4160,20 +4191,25 @@ pub fn account_worker(host: HWND) -> (SyncSender<UiaRequest>, Receiver<AccountRe
                     {
                         continue;
                     }
-                    if let Some((account, avatar)) =
+                    if let Some((account, avatar, qq_number)) =
                         probe_account(uia, hwnd_ptr, kind, avatar_at.is_some(), allow_screen)
                     {
-                        if out_tx
-                            .send(AccountResult {
-                                id,
-                                avatar_at,
-                                hwnd,
-                                pid,
-                                account,
-                                avatar,
-                            })
-                            .is_ok()
-                        {
+                        let reply = AccountResult { id, avatar_at, hwnd, pid, account, avatar };
+                        if let Some(number) = qq_number {
+                            let tx = out_tx.clone();
+                            // Network never blocks the UIA worker or another account's local sampling.
+                            std::thread::spawn(move || {
+                                let mut reply = reply;
+                                if let Some(hd) = qq_hd_avatar(&number) {
+                                    if reply.avatar.as_ref().is_none_or(|local| hd.source_side() > local.source_side()) {
+                                        reply.avatar = Some(hd);
+                                    }
+                                }
+                                if tx.send(reply).is_ok() {
+                                    PostMessageW(owner as _, ACCOUNT_READY, 0, 0);
+                                }
+                            });
+                        } else if out_tx.send(reply).is_ok() {
                             PostMessageW(owner as _, ACCOUNT_READY, 0, 0);
                         }
                     }

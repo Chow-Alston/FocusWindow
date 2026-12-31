@@ -720,15 +720,55 @@ unsafe fn query_header_string(req: *mut c_void, level: u32) -> Option<String> {
     (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
-pub fn qq_avatar_bytes(number: &str) -> Option<Vec<u8>> {
-    if !(5..=12).contains(&number.len()) || !number.bytes().all(|b| b.is_ascii_digit()) { return None; }
-    let url = format!("https://q1.qlogo.cn/g?b=qq&nk={number}&s=640");
+fn qq_avatar_urls(number: &str) -> Vec<String> {
+    if !(5..=12).contains(&number.len()) || !number.bytes().all(|b| b.is_ascii_digit()) { return vec![]; }
+    vec![
+        format!("https://q1.qlogo.cn/g?b=qq&nk={number}&s=0"),
+        format!("https://q1.qlogo.cn/g?b=qq&nk={number}&s=5"),
+        format!("https://q1.qlogo.cn/g?b=qq&nk={number}&s=640"),
+        format!("https://q1.qlogo.cn/g?b=qq&nk={number}"),
+        format!("https://q2.qlogo.cn/headimg_dl?dst_uin={number}&spec=640&img_type=jpg"),
+    ]
+}
+
+fn qq_avatar_download(url: &str) -> Option<Vec<u8>> {
     unsafe {
-        let (_session, _connection, req, status) = open_winhttp_request(&url, "", 3000, false).ok()?;
+        // No redirects to unverified hosts; QQ numbers go only to Tencent endpoints.
+        let (_session, _connection, req, status) = open_winhttp_request(url, "", 3000, false).ok()?;
         if status != 200 { return None; }
-        let data = read_winhttp_body(req.0).ok()?;
+        let mut data = Vec::new();
+        let mut buf = [0u8; 8192];
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+        loop {
+            if std::time::Instant::now() >= deadline { return None; }
+            let mut read = 0u32;
+            if WinHttpReadData(req.0, buf.as_mut_ptr().cast(), buf.len() as u32, &mut read) == 0 { return None; }
+            if read == 0 { break; }
+            if data.len().saturating_add(read as usize) > 8 * 1024 * 1024 { return None; }
+            data.extend_from_slice(&buf[..read as usize]);
+        }
         if data.starts_with(&[0xff,0xd8,0xff]) || data.starts_with(b"\x89PNG\r\n\x1a\n") { Some(data) } else { None }
     }
+}
+
+pub fn qq_avatar_candidates(number: &str) -> Vec<Vec<u8>> {
+    // Parallel requests run off the UIA worker; compare actual decoded dimensions.
+    std::thread::scope(|scope| {
+        let tasks: Vec<_> = qq_avatar_urls(number).into_iter()
+            .map(|url| scope.spawn(move || qq_avatar_download(&url))).collect();
+        tasks.into_iter().filter_map(|t| t.join().ok().flatten()).collect()
+    })
+}
+
+#[test]
+fn qq_avatar_variants_and_number_validation() {
+    let urls = qq_avatar_urls("123456789");
+    assert_eq!(urls.len(), 5);
+    assert!(urls[0].ends_with("&s=0"));
+    assert!(urls[1].ends_with("&s=5"));
+    assert!(urls[2].ends_with("&s=640"));
+    assert!(urls[3].ends_with("nk=123456789"));
+    assert!(qq_avatar_urls("1&x=2").is_empty());
 }
 
 unsafe fn read_winhttp_body(req: *mut c_void) -> Result<Vec<u8>, UpdateError> {

@@ -43,3 +43,7 @@
 - Versioned artifact and EXE; shared FocusWindow.json for versioned executable names.
 
 - 上游公开 issue #43 明确报告 Win10 21H2 + 微信 4.2.1.57 在 FocusWindow v1.4.6 已能读取头像与昵称（https://github.com/Oct1AtJoe/FocusWindow/issues/43）；因此不建议先降级微信。本分支仅使用 MIT v1.3.0 基线独立实现补采，不复制后来专有实现。
+
+## v1.4.0-preview.2 — QQ avatar quality
+- Try Tencent original-size (0 and omitted), preset 5, 640 and second CDN endpoints concurrently, only for verified self QQ number. Rank decoded image side first, byte size as tie-breaker (not proof of visual detail). Bound each response to 8 MiB, decoder to 4096 px per side, retain at most 1024 px after high-quality reduction. No fixed 640-source requirement. Never downgrade a fetched high-resolution avatar to a small screenshot.
+- Inspect own profile/own avatar UIA labels; if no unambiguous number is exposed, retain local avatar rather than guessing. Offload network from UIA worker and extend QQ request token lifetime; area-prefilter before circular rasterization. No changes to IME, WeChat acquisition, or split behavior in this iteration.

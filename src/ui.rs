@@ -480,7 +480,7 @@ pub(crate) unsafe fn decode_png_premul(png: &[u8]) -> Option<(u32, u32, Vec<u8>)
         return None;
     }
     let (mut sw, mut sh) = (0u32, 0u32);
-    if (api.get_w)(img, &mut sw) != 0 || (api.get_h)(img, &mut sh) != 0 || sw == 0 || sh == 0 || sw > 2048 || sh > 2048 {
+    if (api.get_w)(img, &mut sw) != 0 || (api.get_h)(img, &mut sh) != 0 || sw == 0 || sh == 0 || sw > 4096 || sh > 4096 {
         (api.dispose)(img);
         release(stream);
         return None;
@@ -529,7 +529,7 @@ unsafe fn cached_app_icon() -> Option<&'static (u32, u32, Vec<u8>)> {
 
 // 精确面积加权盒滤波（Area-Averaging Box Filter）降采样 Premultiplied BGRA，
 // 彻底消除 Direct2D 1.0 LINEAR 在 >2x 缩小（如 128px -> 36px/17px）时的走样锯齿与过度锐化。
-fn downsample_premul(src: &[u8], sw: u32, sh: u32, tw: u32, th: u32) -> Vec<u8> {
+pub(crate) fn downsample_premul(src: &[u8], sw: u32, sh: u32, tw: u32, th: u32) -> Vec<u8> {
     let (sw_f, sh_f, tw_f, th_f) = (sw as f32, sh as f32, tw as f32, th as f32);
     let scale_x = sw_f / tw_f;
     let scale_y = sh_f / th_f;
@@ -2245,7 +2245,7 @@ impl Canvas {
 
     unsafe fn mem_avatar_bitmap(&mut self, avatar: &std::sync::Arc<client::Avatar>, dip_size: f32) -> Option<ID2D1Bitmap> {
         let dpi = self.current_dpi.get().max(96) as f32;
-        let bw = ((dip_size * dpi / 96.0).round() as u32).clamp(32, 160);
+        let bw = ((dip_size * dpi / 96.0).round() as u32).clamp(32, 512);
         // 弱引用保留分配地址，旧图释放后新头像无法复用仍在缓存中的地址。
         let key = (std::sync::Arc::as_ptr(avatar) as usize, bw);
         let (rt, cache) = self.active_target_mut();

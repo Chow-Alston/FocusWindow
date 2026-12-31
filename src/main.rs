@@ -2308,7 +2308,7 @@ impl App {
                 continue;
             }
             // 下次允许重试的时间也标识本次请求。失败或没有回包时，保留重试。
-            let avatar_at = need_avatar.then(|| now + Duration::from_secs(2));
+            let avatar_at = need_avatar.then(|| now + Duration::from_secs(if c.kind == Kind::Qq { 60 } else { 2 }));
             if self.account_tx.try_send(client::UiaRequest::ProbeAccount {
                 id: c.id,
                 avatar_at,
@@ -5719,6 +5719,13 @@ fn record_avatar_probe_sent(c: &mut Client, avatar_at: Option<Instant>) {
 }
 
 fn apply_avatar_update(c: &mut Client, avatar: client::Avatar, now: Instant) -> bool {
+    // Never replace an already retrieved high-resolution QQ avatar with a smaller local screenshot.
+    // Account changes clear the old avatar before this function runs.
+    if c.kind == Kind::Qq && c.account_avatar.as_ref().is_some_and(|old| old.source_side() > avatar.source_side() && old.source_side() >= 100) {
+        c.avatar_rechecks_left = 0;
+        c.avatar_probe_at = None;
+        return false;
+    }
     let first_capture = c.account_avatar.is_none();
     let achromatic = avatar.is_achromatic();
     let mut changed = false;
