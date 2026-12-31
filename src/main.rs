@@ -1980,8 +1980,15 @@ impl App {
             self.show_toast(format!("{} 正在启动", kind.label()));
             return;
         }
-        if kind == Kind::ChatGpt && !self.workspace_managed.contains(&kind) {
+        if let Some(i) = self.clients.iter().position(|c| c.kind == kind && c.valid()
+            && c.embedded.is_some() && !c.hidden_by_close()) {
+            self.select(i, true);
+            return;
+        }
+        if kind == Kind::ChatGpt {
             if self.workspace_network_pending { return; }
+            // Every fresh activation (including restart after close) must pass the gate.
+            self.workspace_managed.retain(|k| *k != Kind::ChatGpt);
             self.workspace_network_pending = true;
             let settings = self.settings.workspace.clone();
             let tx = self.workspace_tx.clone();
@@ -1999,17 +2006,19 @@ impl App {
 
     unsafe fn start_workspace_native(&mut self, kind: Kind) {
         if !self.workspace_managed.contains(&kind) { self.workspace_managed.push(kind); }
+        self.workspace_pending.push((kind, Instant::now()));
         self.scan();
         if let Some(i) = self.clients.iter().position(|c| c.kind == kind && c.valid() && c.embedded.is_some()) {
+            self.workspace_pending.retain(|(k, _)| *k != kind);
             self.select(i, true);
             return;
         }
         let ids: Vec<_> = self.clients.iter().filter(|c| c.kind == kind && c.valid()).map(|c| c.id).collect();
         if !ids.is_empty() {
             self.dock_ids(&ids);
+            self.workspace_pending.retain(|(k, _)| *k != kind);
             return;
         }
-        self.workspace_pending.push((kind, Instant::now()));
         SetTimer(self.host, WORKSPACE_TIMER, 200, None);
         self.show_toast(format!("正在启动{}并等待原生窗口", kind.label()));
         let settings = self.settings.workspace.clone();
@@ -2068,6 +2077,7 @@ impl App {
         self.detach_classic_clients();
         let before = self.current().map(|c| c.hwnd);
         let before_kind = self.current().map(|c| c.kind);
+        let before_id = self.active_id;
         let n = self.clients.len();
         self.clients.retain_mut(|c| {
             let keep = c.valid()
@@ -2086,7 +2096,8 @@ impl App {
         let startup_auto_attach = std::mem::take(&mut self.startup_auto_attach);
         let mut changed = self.clients.len() != n;
         let mut added = 0usize;
-        for mut c in client::discover_managed(&self.workspace_managed) {
+        let hidden: Vec<_> = self.workspace_pending.iter().map(|(kind, _)| *kind).collect();
+        for mut c in client::discover_managed(&self.workspace_managed, &hidden) {
             if self.clients.iter().any(|old| old.hwnd == c.hwnd) {
                 continue;
             }
@@ -2098,6 +2109,22 @@ impl App {
                 .any(|t| t.matches(c.hwnd as usize, c.pid, c.start_time));
             if exact_reattach || startup_auto_attach || self.workspace_managed.contains(&c.kind) {
                 let _ = c.attach(self.host);
+            }
+            // A login window may disappear or hide when the client creates its actual main HWND.
+            // Keep the same visible application slot only after successful attachment of the successor.
+            if c.workspace_candidate && !c.login_candidate && c.embedded.is_some() {
+                let old = self.clients.iter().position(|old| {
+                    old.kind == c.kind && old.login_candidate && old.pid == c.pid
+                        && old.embedded.is_some()
+                        && GetWindowLongW(old.hwnd, GWL_STYLE) as u32 & WS_VISIBLE == 0
+                });
+                if let Some(i) = old {
+                    if self.clients[i].detach_keep_hidden(&mut self.taskbar_badge) {
+                        let old = self.clients.remove(i);
+                        c.id = old.id;
+                        c.number = old.number;
+                    }
+                }
             }
             self.clients.push(c);
             changed = true;
@@ -2121,6 +2148,7 @@ impl App {
             }
             self.active_id = before
                 .and_then(|h| self.clients.iter().find(|c| c.hwnd == h).map(|c| c.id))
+                .or_else(|| before_id.filter(|id| self.index_of(*id).is_some()))
                 .or_else(|| before_kind.and_then(|k| self.clients.iter().find(|c| c.kind == k && c.embedded.is_some()).map(|c| c.id)))
                 .or_else(|| self.clients.iter().find(|c| c.embedded.is_some()).map(|c| c.id))
                 .or_else(|| self.clients.first().map(|c| c.id));
@@ -4702,27 +4730,15 @@ unsafe fn run_pending_modal(host: HWND) {
                 |dlg| ACTIVE_DLG.set(dlg),
                 &mut |act| match act {
                     dialogs::AddAction::Launch(kind) => {
-                        if let Err(e) = desktop::launch(host, kind) {
-                            let (list, classic) = APP.with(|cell| {
-                                if let Ok(mut s) = cell.try_borrow_mut() {
-                                    if let Some(app) = s.as_mut() {
-                                        app.show_toast(format!("无法启动{}：{e}", kind.label()));
-                                        let list = app
-                                            .manage_rows()
-                                            .into_iter()
-                                            .filter(|r| !r.embedded)
-                                            .collect();
-                                        return (list, app.qq_classic_count);
-                                    }
-                                }
-                                (vec![], 0)
-                            });
-                            return (list, classic, false);
-                        }
                         APP.with(|cell| {
                             if let Ok(mut s) = cell.try_borrow_mut() {
                                 if let Some(app) = s.as_mut() {
-                                    app.show_toast(format!("正在启动{}，登录后可接入", kind.label()));
+                                    let target = match kind {
+                                        Kind::WeChat => workspace::AppKind::WeChat,
+                                        Kind::Qq => workspace::AppKind::Qq,
+                                        Kind::ChatGpt => workspace::AppKind::ChatGpt,
+                                    };
+                                    app.request_workspace(target);
                                 }
                             }
                         });
@@ -5249,7 +5265,7 @@ unsafe extern "system" fn client_win_event(
         return;
     }
     let root = GetAncestor(w, GA_ROOT);
-    if event == EVENT_OBJECT_SHOW && root == w && object == OBJID_WINDOW && child == 0 {
+    if matches!(event, EVENT_OBJECT_CREATE | EVENT_OBJECT_SHOW) && root == w && object == OBJID_WINDOW && child == 0 {
         APP.with(|cell| {
             if let Ok(s) = cell.try_borrow() {
                 if let Some(app) = s.as_ref().filter(|a| !a.workspace_managed.is_empty()) {
@@ -5423,6 +5439,7 @@ unsafe fn run() {
     APP.with(|cell| *cell.borrow_mut() = Some(app));
     let hooks = [
         EVENT_OBJECT_FOCUS,
+        EVENT_OBJECT_CREATE,
         EVENT_SYSTEM_FOREGROUND,
         EVENT_SYSTEM_MINIMIZEEND,
         EVENT_SYSTEM_MINIMIZESTART,
@@ -5632,6 +5649,8 @@ fn test_client(number: usize) -> Client {
         id: client::next_client_id(),
         generation: client::next_generation(),
         kind: client::Kind::WeChat,
+        workspace_candidate: false,
+        login_candidate: false,
         hwnd: null_mut(),
         pid: 1,
         start_time: 1,

@@ -457,18 +457,34 @@ unsafe fn installed_path(kind: Kind) -> Option<PathBuf> {
     }
 }
 
-fn workspace_exe(path: &std::path::Path) -> io::Result<()> {
-    use std::os::windows::process::CommandExt;
-    use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+fn workspace_exe(path: &std::path::Path, hidden: bool) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::System::Threading::{
+        CreateProcessW, STARTUPINFOW, PROCESS_INFORMATION, STARTF_USESHOWWINDOW, CREATE_NO_WINDOW,
+    };
     if !path.is_absolute() || !path.is_file() {
         return Err(io::Error::other("未找到应用安装路径"));
     }
-    let mut child = std::process::Command::new(path)
-        .current_dir(path.parent().ok_or_else(|| io::Error::other("无效安装路径"))?)
-        .creation_flags(CREATE_NO_WINDOW)
-        .spawn()?;
-    // Reap the process handle without blocking the host. The application owns its lifetime.
-    std::thread::spawn(move || { let _ = child.wait(); });
+    let executable: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    let mut command: Vec<u16> = [b'"' as u16].into_iter()
+        .chain(path.as_os_str().encode_wide()).chain([b'"' as u16, 0]).collect();
+    let dir: Vec<u16> = path.parent().ok_or_else(|| io::Error::other("无效安装路径"))?
+        .as_os_str().encode_wide().chain([0]).collect();
+    let startup = STARTUPINFOW {
+        cb: size_of::<STARTUPINFOW>() as u32,
+        dwFlags: STARTF_USESHOWWINDOW,
+        wShowWindow: if hidden { SW_HIDE as u16 } else { SW_SHOWNORMAL as u16 },
+        ..Default::default()
+    };
+    let mut process = PROCESS_INFORMATION::default();
+    unsafe {
+        if CreateProcessW(executable.as_ptr(), command.as_mut_ptr(), null(), null(), 0,
+            CREATE_NO_WINDOW, null(), dir.as_ptr(), &startup, &mut process) == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        CloseHandle(process.hThread);
+        CloseHandle(process.hProcess);
+    }
     Ok(())
 }
 
@@ -494,7 +510,7 @@ pub fn launch_workspace_messenger(kind: Kind, settings: &workspace::WorkspaceSet
             .or_else(|| names.iter().find_map(|name| app_path_from_registry(name)))
     }.ok_or_else(|| io::Error::other("未找到安装位置；请在配置文件中指定应用路径"))?;
     if !kind.matches_path(&path) { return Err(io::Error::other("应用路径与类型不匹配")); }
-    workspace_exe(&path)
+    workspace_exe(&path, true)
 }
 
 // Only query process metadata; never start a console window or execute user-supplied shell text.
@@ -533,7 +549,7 @@ pub fn await_chatgpt_network(settings: &workspace::WorkspaceSettings) -> io::Res
         if !path.file_name().is_some_and(|n| n.eq_ignore_ascii_case("clash-verge.exe") || n.eq_ignore_ascii_case("Clash Verge.exe")) {
             return Err(io::Error::other("Clash Verge 路径不匹配"));
         }
-        workspace_exe(&path)?;
+        workspace_exe(&path, false)?;
     }
     let deadline = Instant::now() + Duration::from_secs(90);
     while Instant::now() < deadline {
@@ -935,6 +951,8 @@ fn account_notes_persist_across_offline_and_restart() {
         id: client::next_client_id(),
         generation: client::next_generation(),
         kind,
+        workspace_candidate: false,
+        login_candidate: false,
         hwnd: null_mut(),
         pid: 1,
         start_time: 1,

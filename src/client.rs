@@ -678,6 +678,8 @@ pub struct Client {
     pub id: u64,
     pub generation: u64,
     pub kind: Kind,
+    pub workspace_candidate: bool,
+    pub login_candidate: bool,
     pub hwnd: HWND,
     pub pid: u32,
     pub start_time: u64,
@@ -1053,9 +1055,9 @@ unsafe fn raw_title(w: HWND) -> String {
     String::from_utf16_lossy(&buf[..n])
 }
 
-unsafe fn workspace_window_kind(w: HWND) -> Option<Kind> {
+unsafe fn workspace_window_kind(w: HWND, require_visible: bool) -> Option<Kind> {
     let style = GetWindowLongW(w, GWL_STYLE) as u32;
-    if IsWindowVisible(w) == 0 || style & WS_CHILD != 0
+    if (require_visible && IsWindowVisible(w) == 0) || style & WS_CHILD != 0
         || !GetWindow(w, GW_OWNER).is_null()
         || GetWindowLongW(w, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW != 0
     { return None; }
@@ -1157,15 +1159,23 @@ pub unsafe fn discover_qq_classic_count(embedded_qq_pids: &[u32]) -> usize {
     count_qq_classic_windows(&obs, embedded_qq_pids)
 }
 
-pub unsafe fn discover() -> Vec<Client> { discover_managed(&[]) }
+pub unsafe fn discover() -> Vec<Client> { discover_managed(&[], &[]) }
 
-pub unsafe fn discover_managed(managed: &[Kind]) -> Vec<Client> {
-    struct Search<'a> { found: Vec<Client>, managed: &'a [Kind] }
+pub unsafe fn discover_managed(managed: &[Kind], hidden: &[Kind]) -> Vec<Client> {
+    struct Search<'a> { found: Vec<Client>, managed: &'a [Kind], hidden: &'a [Kind] }
     unsafe extern "system" fn visit(w: HWND, data: LPARAM) -> i32 {
         let search = &mut *(data as *mut Search<'_>);
-        let kind = window_kind(w).or_else(|| {
-            workspace_window_kind(w).filter(|k| search.managed.contains(k))
+        let visible = IsWindowVisible(w) != 0;
+        let normal = if visible { window_kind(w) } else {
+            match classify_window_raw(w, false) {
+                Some(WindowMatch::Client(k)) if search.hidden.contains(&k) => Some(k),
+                _ => None,
+            }
+        };
+        let candidate = workspace_window_kind(w, false).filter(|k| {
+            search.managed.contains(k) && (visible || search.hidden.contains(k))
         });
+        let kind = normal.or(candidate);
         if let Some(kind) = kind {
             let mut pid = 0;
             GetWindowThreadProcessId(w, &mut pid);
@@ -1174,7 +1184,7 @@ pub unsafe fn discover_managed(managed: &[Kind]) -> Vec<Client> {
                 if window_count(kind, w).is_none() && !search.managed.contains(&kind) {
                     return 1;
                 }
-                if window_count(kind, w).is_none() && workspace_window_kind(w) != Some(kind) {
+                if window_count(kind, w).is_none() && candidate != Some(kind) {
                     return 1;
                 }
                 let found = &mut search.found;
@@ -1182,6 +1192,8 @@ pub unsafe fn discover_managed(managed: &[Kind]) -> Vec<Client> {
                     id: next_client_id(),
                     generation: next_generation(),
                     kind,
+                    workspace_candidate: search.managed.contains(&kind),
+                    login_candidate: kind != Kind::ChatGpt && candidate == Some(kind),
                     hwnd: w,
                     pid,
                     start_time,
@@ -1210,7 +1222,7 @@ pub unsafe fn discover_managed(managed: &[Kind]) -> Vec<Client> {
         }
         1
     }
-    let mut search = Search { found: Vec::new(), managed };
+    let mut search = Search { found: Vec::new(), managed, hidden };
     EnumWindows(Some(visit), &mut search as *mut Search<'_> as _);
     search.found
 }
@@ -1422,7 +1434,11 @@ impl Client {
             && match &self.embedded {
                 Some(e) => GetParent(self.hwnd) == e.pane,
                 None => (window_kind(self.hwnd) == Some(self.kind) && self.title_count().is_some())
-                     || workspace_window_kind(self.hwnd) == Some(self.kind),
+                     || (self.workspace_candidate && (
+                         workspace_window_kind(self.hwnd, false) == Some(self.kind)
+                         || (classify_window_raw(self.hwnd, false) == Some(WindowMatch::Client(self.kind))
+                             && self.title_count().is_some())
+                     )),
             }
     }
     // 已嵌入的 QQ 主窗若被 QQ 切回经典模式（丢失 attach 强制的 WS_MAXIMIZEBOX，或原地收窄到经典窄面板），
@@ -1605,6 +1621,9 @@ impl Client {
         };
         // 保留 WS_MAXIMIZEBOX（无 WS_CAPTION/WS_THICKFRAME 不会绘任何标题栏或边框），
         // 使微信 Qt 与 QQ Chromium 原生支持双击顶部标题栏触发最大化/还原联动。
+        if self.workspace_candidate && was_visible {
+            ShowWindow(w, SW_HIDE);
+        }
         let child = (style
             & !(WS_POPUP
                 | WS_CAPTION
@@ -1614,7 +1633,7 @@ impl Client {
                 | WS_BORDER
                 | WS_DLGFRAME))
             | WS_CHILD
-            | WS_VISIBLE
+            | if self.workspace_candidate { 0 } else { WS_VISIBLE }
             | WS_MAXIMIZEBOX;
         if set_style(w, GWL_STYLE, child)
             && set_style(
