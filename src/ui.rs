@@ -5645,3 +5645,12 @@ fn glass_surface_bg_and_dcomp_transparency_transitions() {
         DestroyWindow(tmp);
     }
 }
+
+#[test]
+fn workspace_account_order_is_not_grouped_by_platform() {
+    let kinds = [Kind::WeChat, Kind::Qq, Kind::Qq, Kind::ChatGpt];
+    let mut layout = compute_layout(1500, 900, 96, false, kinds.len(), false, None, 0.0);
+    layout.unify_app_rows(&kinds);
+    assert!(layout.account_rows.windows(2).all(|r| r[0][1] < r[1][1]));
+    assert_eq!(layout.app_rows[2], layout.account_rows[3]);
+}

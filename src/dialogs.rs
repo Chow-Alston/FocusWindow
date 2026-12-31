@@ -1641,7 +1641,7 @@ unsafe extern "system" fn add_proc(w: HWND, m: u32, wp: usize, lp: isize) -> isi
                         InvalidateRect(w, null(), 0);
                     }
                 }
-                3 | 6 => {
+                hit @ (3 | 6) => {
                     let kind = if hit == 6 { Kind::ChatGpt } else { Kind::Qq };
                     let (rows, qq_classic_count, close) =
                         (st.on_action)(AddAction::Launch(kind));
