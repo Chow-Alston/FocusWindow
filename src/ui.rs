@@ -2496,20 +2496,24 @@ impl Canvas {
     }
 
     unsafe fn draw_settings_icon(&self, cx: f32, cy: f32, rgb: u32) {
-        self.stroke([cx - 3.2, cy - 3.2, 6.4, 6.4], 3.2, 1.6, rgb);
-        self.stroke([cx - 7.0, cy - 7.0, 14.0, 14.0], 7.0, 1.5, rgb);
-        for deg in [0.0f32, 60.0, 120.0, 180.0, 240.0, 300.0] {
-            let rad = deg.to_radians();
-            let (dx, dy) = (rad.cos(), rad.sin());
-            self.line(
-                cx + dx * 6.5,
-                cy + dy * 6.5,
-                cx + dx * 9.0,
-                cy + dy * 9.0,
-                1.8,
-                rgb,
-            );
+        // Continuous eight-tooth outline rather than a circle with radial spokes.
+        // Same 18 DIP footprint, theme-aware ink and stroke weight as other rail icons.
+        let mut points = [(0.0f32, 0.0f32); 32];
+        for tooth in 0..8 {
+            let center = tooth as f32 * 45.0 - 90.0;
+            for (j, (offset, radius)) in [(-22.5f32, 6.4f32), (-13.0, 8.5), (13.0, 8.5), (22.5, 6.4)].into_iter().enumerate() {
+                let angle = (center + offset).to_radians();
+                points[tooth * 4 + j] = (cx + angle.cos() * radius, cy + angle.sin() * radius);
+            }
         }
+        for i in 0..points.len() {
+            let (x1, y1) = points[i];
+            let (x2, y2) = points[(i + 1) % points.len()];
+            if (x1 - x2).abs() + (y1 - y2).abs() > 0.01 {
+                self.line(x1, y1, x2, y2, 1.5, rgb);
+            }
+        }
+        self.stroke([cx - 2.8, cy - 2.8, 5.6, 5.6], 2.8, 1.5, rgb);
     }
 
     pub(crate) unsafe fn draw_platform_badge(&self, x: f32, y: f32, size: f32, kind: Kind) {
@@ -3014,8 +3018,8 @@ impl Canvas {
             } else {
                 1.0
             };
-            if item.kind == Kind::ChatGpt || !item.embedded ||
-                (item.account_avatar.is_none() && item.avatar_path.is_none() && item.status.contains("等待登录")) {
+            if item.kind == Kind::ChatGpt || item.status.contains("等待登录")
+                || (item.badge_mode == desktop::BadgeMode::Account && item.account_avatar.is_none()) {
                 self.draw_platform_badge(tile[0], tile[1], tile[2], item.kind);
             } else {
                 self.draw_item_avatar(item, tile, tile_base, tile_alpha);
@@ -3227,6 +3231,10 @@ impl Canvas {
                 D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
                 None,
             );
+            return;
+        }
+        if item.badge_mode == desktop::BadgeMode::Account {
+            self.draw_platform_badge(box_[0], box_[1], box_[2], item.kind);
             return;
         }
         self.fill_a(box_, box_[2] / 2.0, item.tint, alpha);

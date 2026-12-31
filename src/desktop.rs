@@ -1328,3 +1328,13 @@ fn glass_host_enable_and_fallback_contracts() {
         DestroyWindow(tmp);
     }
 }
+
+#[test]
+fn workspace_account_avatar_is_default() {
+    assert_eq!(BadgeMode::default(), BadgeMode::Account);
+    assert_eq!(AccountProfile::default().resolved_mode(), BadgeMode::Account);
+    let legacy: AccountProfile = serde_json::from_str("{}").unwrap();
+    assert_eq!(legacy.resolved_mode(), BadgeMode::Account);
+    let chosen = AccountProfile { mode: Some(BadgeMode::Initial), ..Default::default() };
+    assert_eq!(chosen.resolved_mode(), BadgeMode::Initial);
+}

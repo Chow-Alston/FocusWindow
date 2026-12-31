@@ -23,22 +23,24 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked --bin FocusWindow qq_avatar_variants_and_number_validation
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked --bin FocusWindow workspace_account_avatar_is_default
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked --bin FocusWindow add_dialog_layout_and_hit_coordinates
       - name: Build release executable
         run: cargo build --locked --release --bin FocusWindow
       - name: Hash
         shell: pwsh
         run: |
-          $name = "FocusWindow-Workspace-v1.4.0-preview.2.exe"
+          $name = "FocusWindow-Workspace-v1.4.0-preview.3.exe"
           Copy-Item target/release/FocusWindow.exe "target/release/$name"
           $hash = (Get-FileHash "target/release/$name" -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  $name" | Set-Content -Encoding ascii "target/release/$name.sha256"
       - uses: actions/upload-artifact@v4
         with:
-          name: FocusWindow-Workspace-v1.4.0-preview.2-win-x64
+          name: FocusWindow-Workspace-v1.4.0-preview.3-win-x64
           path: |
-            target/release/FocusWindow-Workspace-v1.4.0-preview.2.exe
-            target/release/FocusWindow-Workspace-v1.4.0-preview.2.exe.sha256
+            target/release/FocusWindow-Workspace-v1.4.0-preview.3.exe
+            target/release/FocusWindow-Workspace-v1.4.0-preview.3.exe.sha256
           if-no-files-found: error
       - name: Run isolated native window integration test
         run: cargo test --locked --test desktop workspace_login_and_split -- --exact --nocapture

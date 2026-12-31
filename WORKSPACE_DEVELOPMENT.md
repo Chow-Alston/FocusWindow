@@ -47,3 +47,7 @@
 ## v1.4.0-preview.2 — QQ avatar quality
 - Try Tencent original-size (0 and omitted), preset 5, 640 and second CDN endpoints concurrently, only for verified self QQ number. Rank decoded image side first, byte size as tie-breaker (not proof of visual detail). Bound each response to 8 MiB, decoder to 4096 px per side, retain at most 1024 px after high-quality reduction. No fixed 640-source requirement. Never downgrade a fetched high-resolution avatar to a small screenshot.
 - Inspect own profile/own avatar UIA labels; if no unambiguous number is exposed, retain local avatar rather than guessing. Offload network from UIA worker and extend QQ request token lifetime; area-prefilter before circular rasterization. No changes to IME, WeChat acquisition, or split behavior in this iteration.
+
+## v1.4.0-preview.3 — account avatar default and settings gear
+- Confirmed the MIT baseline and current new-account mode already default to Account. Make discovery use the explicit shared default; keep intentional Initial and Local profile overrides. While waiting for a real avatar show the platform icon, not an initial/number; use captured avatars for logged-in independent windows too. Preserve ChatGPT brand mark.
+- Replace inherited circle-and-spokes settings glyph with continuous eight-tooth vector gear outline, same size and theme color. No change to WeChat capture or IME logic. Includes the preview.2 QQ HD retrieval changes.

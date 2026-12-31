@@ -1217,7 +1217,7 @@ pub unsafe fn discover_managed(managed: &[Kind], hidden: &[Kind]) -> Vec<Client>
                     number: 0,
                     note: String::new(),
                     tone: None,
-                    badge_mode: desktop::BadgeMode::Account,
+                    badge_mode: desktop::BadgeMode::default(),
                     avatar_path: None,
                     account_avatar: None,
                     avatar_probe_at: None,
