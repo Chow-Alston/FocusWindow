@@ -825,7 +825,8 @@ impl App {
         self.clients
             .iter()
             .enumerate()
-            .filter(|(_, c)| !self.only_unread || c.unread())
+            .filter(|(i, c)| !self.only_unread || c.unread()
+                || !self.clients.iter().enumerate().any(|(j, other)| other.kind == c.kind && (other.unread() || j < *i)))
             .map(|(i, _)| i)
             .collect()
     }
@@ -1053,16 +1054,19 @@ impl App {
         let cur_state = self
             .current()
             .map(|c| (c.embedded.is_some(), pending_free));
+        let kinds: Vec<_> = vis.iter().map(|&i| self.clients[i].kind).collect();
+        let missing = workspace::SUPPORTED_APPS.iter().filter(|app| !kinds.contains(&app.client_kind())).count();
         let mut layout = ui::compute_layout(
             r.right,
             r.bottom,
             dpi,
             self.settings.collapsed,
-            vis.len(),
+            vis.len() + missing,
             self.only_unread,
             cur_state,
             self.scroll_y,
         );
+        layout.unify_app_rows(&kinds);
         let area = ui::embed_area(self.host, self.settings.collapsed);
         if let Some([(_, left), (_, right)]) = self.split_slots(area) {
             let f = 96.0 / dpi as f32;
@@ -1975,6 +1979,17 @@ impl App {
     }
 
     unsafe fn select_account(&mut self, i: usize) {
+        if let Some(c) = self.clients.get(i) {
+            if c.embedded.is_none() && c.kind == Kind::ChatGpt {
+                self.request_workspace(workspace::AppKind::ChatGpt, true);
+                return;
+            }
+            if c.embedded.is_none() && c.valid() {
+                let id = c.id;
+                self.dock_by_id(id);
+                return;
+            }
+        }
         let should_focus = self
             .clients
             .get(i)
@@ -3563,8 +3578,14 @@ impl App {
     }
 
     fn tab_stops(&self) -> Vec<ui::Hit> {
-        let mut stops = vec![ui::Hit::Fold, ui::Hit::App(0), ui::Hit::App(1), ui::Hit::App(2), ui::Hit::Split];
+        let mut stops = vec![ui::Hit::Fold];
         let vis = self.visible_indices();
+        for (i, app) in workspace::SUPPORTED_APPS.into_iter().enumerate() {
+            if !vis.iter().any(|&j| self.clients[j].kind == app.client_kind()) {
+                stops.push(ui::Hit::App(i));
+            }
+        }
+        stops.push(ui::Hit::Split);
         if !vis.is_empty() {
             let focus_vis = self
                 .focused_id

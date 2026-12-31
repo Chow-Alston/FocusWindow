@@ -90,6 +90,8 @@ fn resolve_note(
 
 // 内嵌应用图标（原型本身为 PNG，来自 docs/ui-design/assets）；微信与 QQ 图标改由 Direct2D 原生矢量精确绘制原型 SVG。
 const ICON_APP_PNG: &[u8] = include_bytes!("assets/focus-window.png");
+// OpenAI knot, Simple Icons v11.15.0, CC0 icon collection; OpenAI trademark.
+const CHATGPT_SVG: &str = "M22.2819 9.8211a5.9847 5.9847 0 0 0-.5157-4.9108 6.0462 6.0462 0 0 0-6.5098-2.9A6.0651 6.0651 0 0 0 4.9807 4.1818a5.9847 5.9847 0 0 0-3.9977 2.9 6.0462 6.0462 0 0 0 .7427 7.0966 5.98 5.98 0 0 0 .511 4.9107 6.051 6.051 0 0 0 6.5146 2.9001A5.9847 5.9847 0 0 0 13.2599 24a6.0557 6.0557 0 0 0 5.7718-4.2058 5.9894 5.9894 0 0 0 3.9977-2.9001 6.0557 6.0557 0 0 0-.7475-7.0729zm-9.022 12.6081a4.4755 4.4755 0 0 1-2.8764-1.0408l.1419-.0804 4.7783-2.7582a.7948.7948 0 0 0 .3927-.6813v-6.7369l2.02 1.1686a.071.071 0 0 1 .038.052v5.5826a4.504 4.504 0 0 1-4.4945 4.4944zm-9.6607-4.1254a4.4708 4.4708 0 0 1-.5346-3.0137l.142.0852 4.783 2.7582a.7712.7712 0 0 0 .7806 0l5.8428-3.3685v2.3324a.0804.0804 0 0 1-.0332.0615L9.74 19.9502a4.4992 4.4992 0 0 1-6.1408-1.6464zM2.3408 7.8956a4.485 4.485 0 0 1 2.3655-1.9728V11.6a.7664.7664 0 0 0 .3879.6765l5.8144 3.3543-2.0201 1.1685a.0757.0757 0 0 1-.071 0l-4.8303-2.7865A4.504 4.504 0 0 1 2.3408 7.872zm16.5963 3.8558L13.1038 8.364 15.1192 7.2a.0757.0757 0 0 1 .071 0l4.8303 2.7913a4.4944 4.4944 0 0 1-.6765 8.1042v-5.6772a.79.79 0 0 0-.407-.667zm2.0107-3.0231l-.142-.0852-4.7735-2.7818a.7759.7759 0 0 0-.7854 0L9.409 9.2297V6.8974a.0662.0662 0 0 1 .0284-.0615l4.8303-2.7866a4.4992 4.4992 0 0 1 6.6802 4.66zM8.3065 12.863l-2.02-1.1638a.0804.0804 0 0 1-.038-.0567V6.0742a4.4992 4.4992 0 0 1 7.3757-3.4537l-.142.0805L8.704 5.459a.7948.7948 0 0 0-.3927.6813zm1.0976-2.3654l2.602-1.4998 2.6069 1.4998v2.9994l-2.5974 1.4997-2.6067-1.4997Z";
 
 // 官方 docs/ui-design/assets/wechat.svg (viewBox 0 0 50 50)
 const WECHAT_SVG_GREEN: &str = "M4.77,20.83c0,3.73,1.97,7.09,5.06,9.36,.25,.18,.41,.47,.41,.81,0,.11-.02,.21-.05,.32-.25,.93-.64,2.43-.66,2.5-.03,.12-.08,.24-.08,.36,0,.27,.22,.5,.49,.5,.11,0,.19-.04,.28-.09l3.21-1.88c.24-.14,.5-.23,.78-.23,.15,0,.29,.02,.43,.07,1.5,.44,3.11,.68,4.78,.68,8.09,0,14.65-5.54,14.65-12.38s-6.56-12.38-14.65-12.38S4.77,13.99,4.77,20.83";
@@ -275,6 +277,23 @@ unsafe fn build_svg_geometry(factory: &ID2D1Factory, d: &str) -> Result<ID2D1Pat
                 cy = ay;
                 prev_cmd = cmd;
             }
+            b'A' | b'a' => {
+                let (Some(rx), Some(ry), Some(angle), Some(large), Some(sweep), Some(x), Some(y)) = (
+                    read_num(&mut i), read_num(&mut i), read_num(&mut i),
+                    read_num(&mut i), read_num(&mut i), read_num(&mut i), read_num(&mut i),
+                ) else { break };
+                let (x, y) = if cmd == b'a' { (cx + x, cy + y) } else { (x, y) };
+                sink.AddArc(&D2D1_ARC_SEGMENT {
+                    point: pt2!(x, y),
+                    size: D2D_SIZE_F { width: rx.abs(), height: ry.abs() },
+                    rotationAngle: angle,
+                    sweepDirection: if sweep != 0.0 { D2D1_SWEEP_DIRECTION_CLOCKWISE } else { D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE },
+                    arcSize: if large != 0.0 { D2D1_ARC_SIZE_LARGE } else { D2D1_ARC_SIZE_SMALL },
+                });
+                cx = x;
+                cy = y;
+                prev_cmd = cmd;
+            }
             b'Z' | b'z' => {
                 if open {
                     sink.EndFigure(D2D1_FIGURE_END_CLOSED);
@@ -296,6 +315,7 @@ unsafe fn build_svg_geometry(factory: &ID2D1Factory, d: &str) -> Result<ID2D1Pat
 }
 
 struct PlatformVectors {
+    chatgpt: ID2D1PathGeometry,
     wx_green: ID2D1PathGeometry,
     wx_white: ID2D1PathGeometry,
     wx_eyes_gray: ID2D1PathGeometry,
@@ -318,6 +338,7 @@ unsafe fn build_platform_vectors(factory: &ID2D1Factory) -> Option<PlatformVecto
         qq_layers.push((rgb, build_svg_geometry(factory, d).ok()?));
     }
     Some(PlatformVectors {
+        chatgpt: build_svg_geometry(factory, CHATGPT_SVG).ok()?,
         wx_green,
         wx_white,
         wx_eyes_gray,
@@ -754,7 +775,9 @@ impl From<&Client> for ItemView {
                 Kind::ChatGpt => "AI".to_owned(),
             }
         };
-        let state = if c.embedded.is_some() {
+        let state = if c.embedded.is_some() && unsafe { c.is_login() } {
+            "等待登录"
+        } else if c.embedded.is_some() {
             "已接入"
         } else if c.failed.is_some() {
             "接入失败"
@@ -770,7 +793,7 @@ impl From<&Client> for ItemView {
             avatar_path: c.avatar_path.clone(),
             account_avatar: c.account_avatar.clone(),
             pid: c.pid,
-            name: c.name(),
+            name: if c.kind == Kind::ChatGpt { "ChatGPT".to_owned() } else { c.name() },
             status: format!("{} · {state}", c.kind.label()),
             badge_text,
             embedded: c.embedded.is_some(),
@@ -793,6 +816,7 @@ pub struct Layout {
     pub fold_btn: [f32; 4],
     pub rail_title: [f32; 4],
     pub app_rows: [[f32; 4]; 3],
+    pub app_occupied: [bool; 3],
     pub split_btn: [f32; 4],
     pub split_divider: Option<[f32; 4]>,
     pub account_clip: [f32; 4],
@@ -874,10 +898,10 @@ pub fn compute_layout(
     let settings_y = divider_y + 5.0 + bot_gap;
 
     let app_top = rail[1] + top_h;
-    let app_rows = std::array::from_fn(|i| [rail[0] + 6.0, app_top + i as f32 * 36.0, rail_w - 12.0, 34.0]);
-    let split_btn = [rail[0] + 6.0, app_top + 110.0, rail_w - 12.0, 30.0];
-    let accounts_top = app_top + 162.0;
-    let account_clip = [rail[0], accounts_top, rail_w, (bot_top - accounts_top).max(0.0)];
+    let app_rows = [[0.0; 4]; 3];
+    // All app/account rows share the original scrollable list. Split is a fixed action below it.
+    let split_btn = [rail[0] + 6.0, bot_top - 36.0, rail_w - 12.0, 34.0];
+    let account_clip = [rail[0], app_top, rail_w, (split_btn[1] - app_top).max(0.0)];
     let row_h = item_height(collapsed) as f32;
     let row_gap = if h_dip < 620.0 { 4.0 } else { 8.0 };
 
@@ -949,6 +973,7 @@ pub fn compute_layout(
         fold_btn,
         rail_title,
         app_rows,
+        app_occupied: [false; 3],
         split_btn,
         split_divider: None,
         account_clip,
@@ -971,6 +996,28 @@ pub fn compute_layout(
 }
 
 impl Layout {
+    /// Existing account indices are preserved for menus, drag, selection, and accessibility.
+    /// The first account of each kind occupies that application's permanent slot.
+    pub fn unify_app_rows(&mut self, kinds: &[Kind]) {
+        let rows = std::mem::take(&mut self.account_rows);
+        self.account_rows = vec![[0.0; 4]; kinds.len()];
+        let mut used = vec![false; kinds.len()];
+        let mut at = 0;
+        for (i, app) in workspace::SUPPORTED_APPS.into_iter().enumerate() {
+            self.app_rows[i] = rows[at];
+            if let Some(j) = kinds.iter().position(|k| *k == app.client_kind()) {
+                self.app_occupied[i] = true;
+                self.account_rows[j] = rows[at];
+                used[j] = true;
+            }
+            at += 1;
+        }
+        for (i, used) in used.into_iter().enumerate() {
+            if !used { self.account_rows[i] = rows[at]; at += 1; }
+        }
+        debug_assert_eq!(at, rows.len());
+    }
+
     pub fn hit_test_dip(&self, x: f32, y: f32) -> Hit {
         if self.split_divider.is_some_and(|r| contains(r, x, y)) { return Hit::SplitDivider; }
         if contains(self.split_btn, x, y) { return Hit::Split; }
@@ -1006,8 +1053,10 @@ impl Layout {
         if contains(self.settings_btn, x, y) {
             return Hit::Settings;
         }
-        for (i, row) in self.app_rows.iter().enumerate() { if contains(*row, x, y) { return Hit::App(i); } }
         if contains(self.account_clip, x, y) {
+            for (i, row) in self.app_rows.iter().enumerate() {
+                if !self.app_occupied[i] && contains(*row, x, y) { return Hit::App(i); }
+            }
             for (i, &r) in self.account_rows.iter().enumerate() {
                 if contains(r, x, y) {
                     return Hit::Account(i);
@@ -2460,8 +2509,21 @@ impl Canvas {
 
     pub(crate) unsafe fn draw_platform_badge(&self, x: f32, y: f32, size: f32, kind: Kind) {
         if kind == Kind::ChatGpt {
-            self.fill([x, y, size, size], size * 0.3, 0x41464E);
-            self.text("AI", [x, y, size, size], F_TINY_C, 0xFFFFFF);
+            self.fill([x, y, size, size], size * 0.24, 0xF4F4F4);
+            if let Some(vec) = &self.vectors {
+                let (rt, cache) = self.active_target();
+                let mut prev = Default::default();
+                rt.GetTransform(&mut prev);
+                let mut xf = prev;
+                let s = size * 0.72 / 24.0;
+                xf.M11 = s; xf.M12 = 0.0; xf.M21 = 0.0; xf.M22 = s;
+                xf.M31 = prev.M31 + x + size * 0.14;
+                xf.M32 = prev.M32 + y + size * 0.14;
+                rt.SetTransform(&xf);
+                cache.brush.SetColor(&color(0x202020));
+                rt.FillGeometry(&vec.chatgpt, &cache.brush, None);
+                rt.SetTransform(&prev);
+            }
             return;
         }
         if let Some(vec) = &self.vectors {
@@ -2840,29 +2902,6 @@ impl Canvas {
             );
         }
 
-        for (i, app) in workspace::SUPPORTED_APPS.into_iter().enumerate() {
-            let row = l.app_rows[i];
-            let hit = Hit::App(i);
-            let state = v.app_states[i];
-            let kind = app.client_kind();
-            if v.hover == hit || v.pressed == hit {
-                self.fill(row, 10.0, p.rail_hover);
-            }
-            let icon_x = if v.collapsed { row[0] + (row[2] - 22.0) / 2.0 } else { row[0] + 8.0 };
-            self.draw_platform_badge(icon_x, row[1] + 8.0, 22.0, kind);
-            let status_rgb = match state {
-                workspace::AppState::Running => 0x20B879,
-                workspace::AppState::Error => p.danger,
-                workspace::AppState::Starting | workspace::AppState::WaitingNetwork | workspace::AppState::Login => p.accent,
-                _ => p.minor,
-            };
-            if !v.collapsed {
-                self.text_a(app.label(), [row[0] + 38.0, row[1] + 1.0, row[2] - 50.0, 20.0], F_MENU, p.ink, ta);
-                self.text_a(state.label(), [row[0] + 38.0, row[1] + 17.0, row[2] - 50.0, 16.0], F_SUB, status_rgb, ta);
-            }
-            self.dot(row[0] + row[2] - 8.0, row[1] + 9.0, 3.0, status_rgb);
-            if v.keyboard_focus && v.focus == hit { self.stroke(row, 10.0, 2.0, p.focus); }
-        }
         let btn = l.split_btn;
         if v.split_enabled || v.hover == Hit::Split {
             self.fill(btn, 10.0, p.rail_hover);
@@ -2877,9 +2916,6 @@ impl Canvas {
         }
         if v.keyboard_focus && v.focus == Hit::Split { self.stroke(btn, 10.0, 2.0, p.focus); }
 
-        if !v.collapsed {
-            self.text_a("账号与窗口", [l.rail[0] + 15.0, l.account_clip[1] - 21.0, l.rail[2] - 30.0, 19.0], F_SUB, p.minor, ta);
-        }
         // 账号滚动区裁剪绘制
         self.active_target().0.PushAxisAlignedClip(
             &D2D_RECT_F {
@@ -2890,6 +2926,35 @@ impl Canvas {
             },
             D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
         );
+
+        // A missing application uses exactly the same tile/row proportions as an account.
+        // Once a client exists the account renderer replaces this tile, never duplicates it.
+        for (i, app) in workspace::SUPPORTED_APPS.into_iter().enumerate() {
+            if l.app_occupied[i] { continue; }
+            let row = l.app_rows[i];
+            if row[1] + row[3] < l.account_clip[1] || row[1] > l.account_clip[1] + l.account_clip[3] { continue; }
+            let hit = Hit::App(i);
+            let state = v.app_states[i];
+            let hovered = v.hover == hit || v.pressed == hit;
+            if hovered { self.fill(row, if v.collapsed { 20.0 } else { 0.0 }, p.rail_hover); }
+            let cx = if v.collapsed { row[0] + row[2] / 2.0 } else { row[0] + 36.0 };
+            let cy = row[1] + row[3] / 2.0;
+            self.draw_platform_badge(cx - 20.0, cy - 20.0, 40.0, app.client_kind());
+            if !v.collapsed {
+                let tx = row[0] + 67.0;
+                let tw = (row[0] + row[2] - tx - 12.0).max(0.0);
+                self.text_a(app.label(), [tx, row[1] + 9.0, tw, 22.0], F_ACC, p.ink, ta);
+                let rgb = match state {
+                    workspace::AppState::Error => p.danger,
+                    workspace::AppState::Starting | workspace::AppState::WaitingNetwork => p.accent,
+                    _ => p.minor,
+                };
+                self.text_a(state.label(), [tx, row[1] + 32.0, tw, 18.0], F_SUB, rgb, ta);
+            }
+            if v.keyboard_focus && v.focus == hit {
+                self.stroke([row[0] + 3.0, row[1] + 2.0, row[2] - 6.0, row[3] - 4.0], 14.0, 2.0, p.focus);
+            }
+        }
 
         for (idx, item) in v.visible_items.iter().enumerate() {
             let Some(&row) = l.account_rows.get(idx) else {
@@ -2944,10 +3009,13 @@ impl Canvas {
             } else {
                 1.0
             };
-            self.draw_item_avatar(item, tile, tile_base, tile_alpha);
-
-            // 右下角 17 DIP 平台小标
-            self.draw_platform_badge(tile[0] + tile[2] - 14.0, tile[1] + tile[3] - 14.0, 17.0, item.kind);
+            if item.kind == Kind::ChatGpt || !item.embedded ||
+                (item.account_avatar.is_none() && item.avatar_path.is_none() && item.status.contains("等待登录")) {
+                self.draw_platform_badge(tile[0], tile[1], tile[2], item.kind);
+            } else {
+                self.draw_item_avatar(item, tile, tile_base, tile_alpha);
+                self.draw_platform_badge(tile[0] + tile[2] - 14.0, tile[1] + tile[3] - 14.0, 17.0, item.kind);
+            }
 
             // 独立窗口右上角 ↗ 标记；已接入有未读时右上角红数字角标(高18)或红点(9)
             if !item.embedded {
@@ -2991,9 +3059,10 @@ impl Canvas {
                 );
                 self.text_a(
                     if item.failed.is_some() { "接入失败" }
-                    else if !item.embedded { "独立窗口" }
+                    else if item.status.contains("等待登录") { "等待登录" }
+                    else if !item.embedded { "待接入" }
                     else if is_active { "当前窗口" }
-                    else { "后台窗口" },
+                    else { "已接入" },
                     [tx, row[1] + 32.0, tw, 18.0],
                     F_SUB,
                     if item.failed.is_some() { p.danger } else { p.minor },
@@ -3048,7 +3117,7 @@ impl Canvas {
             );
             self.draw_plus_icon(cx, cy, 6.5, p.rail_icon);
             if !v.collapsed {
-                self.text_a("添加账号", [add_r[0] + 67.0, add_r[1], add_r[2] - 78.0, add_r[3]], F_MENU, p.rail_icon, ta);
+                self.text_a("添加更多账号", [add_r[0] + 67.0, add_r[1], add_r[2] - 78.0, add_r[3]], F_MENU, p.rail_icon, ta);
             }
             if v.keyboard_focus && v.focus == Hit::Add {
                 self.stroke([add_r[0] + 3.0, add_r[1] + 2.0, add_r[2] - 6.0, add_r[3] - 4.0], 14.0, 2.0, p.focus);
