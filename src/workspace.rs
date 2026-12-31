@@ -12,6 +12,25 @@ pub enum AppKind {
 
 pub const SUPPORTED_APPS: [AppKind; 3] = [AppKind::WeChat, AppKind::Qq, AppKind::ChatGpt];
 
+// Stable package families, including the registered OpenAI publisher ID.
+pub fn chatgpt_family_priority(family: &str) -> Option<u8> {
+    match family.to_ascii_lowercase().as_str() {
+        "openai.codex_2p2nqsd0c76g0" => Some(0),
+        "openai.chatgpt-desktop_2p2nqsd0c76g0" => Some(1),
+        "openai.chatgpt_2p2nqsd0c76g0" => Some(2),
+        _ => None,
+    }
+}
+
+pub fn select_chatgpt_aumid(ids: &str) -> Option<&str> {
+    ids.lines().map(str::trim).filter_map(|id| {
+        let (family, app) = id.split_once('!')?;
+        if app.is_empty() { return None; }
+        let priority = chatgpt_family_priority(family)?;
+        Some(((priority, !app.eq_ignore_ascii_case("App")), id))
+    }).min_by_key(|(rank, _)| *rank).map(|(_, id)| id)
+}
+
 impl AppKind {
     pub fn client_kind(self) -> crate::client::Kind {
         match self {
@@ -112,7 +131,7 @@ impl AppState {
             Self::Starting => "启动中",
             Self::WaitingNetwork => "等待网络",
             Self::Login => "等待登录",
-            Self::Running => "已接入",
+            Self::Running => "运行中",
             Self::Error => "异常 · 点击重试",
         }
     }
@@ -190,6 +209,14 @@ pub fn horizontal_split(area: Area, percent: u8, gap: i32, min_width: i32) -> Op
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn official_chatgpt_identity_supports_unified_and_classic() {
+        let ids = "OpenAI.ChatGPT-Desktop_2p2nqsd0c76g0!App\ncom.openai.codex\nOpenAI.Codex_2p2nqsd0c76g0!App";
+        assert_eq!(select_chatgpt_aumid(ids), Some("OpenAI.Codex_2p2nqsd0c76g0!App"));
+        assert_eq!(select_chatgpt_aumid("OpenAI.ChatGPT-Desktop_2p2nqsd0c76g0!App"), Some("OpenAI.ChatGPT-Desktop_2p2nqsd0c76g0!App"));
+        assert_eq!(select_chatgpt_aumid("OpenAI.Codex_fakepublisher!App\ncom.openai.codex"), None);
+    }
 
     #[test]
     fn only_three_apps_are_supported_and_defaults_are_opt_in() {

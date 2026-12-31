@@ -666,9 +666,7 @@ impl Kind {
                 n.eq_ignore_ascii_case("Weixin.exe") || n.eq_ignore_ascii_case("WeChat.exe")
             }
             Self::Qq => n.eq_ignore_ascii_case("QQ.exe"),
-            Self::ChatGpt => n.eq_ignore_ascii_case("ChatGPT.exe")
-                && path.components().any(|part| part.as_os_str().to_string_lossy()
-                    .to_ascii_lowercase().starts_with("openai.chatgpt")),
+            Self::ChatGpt => n.eq_ignore_ascii_case("ChatGPT.exe") || n.eq_ignore_ascii_case("Codex.exe"),
         })
     }
 }
@@ -950,8 +948,16 @@ unsafe fn identity(kind: Kind, w: HWND, pid: u32) -> Option<(String, u64)> {
             &mut FILETIME::default(),
             &mut FILETIME::default(),
         ) != 0;
+    let package_ok = if kind == Kind::ChatGpt && ok
+        && kind.matches_path(&PathBuf::from(OsString::from_wide(&path[..len as usize]))) {
+        use windows_sys::Win32::Storage::Packaging::Appx::GetPackageFamilyName;
+        let mut family = [0u16; 256];
+        let mut family_len = family.len() as u32;
+        GetPackageFamilyName(process, &mut family_len, family.as_mut_ptr()) == 0
+            && crate::workspace::chatgpt_family_priority(&String::from_utf16_lossy(&family[..family_len.saturating_sub(1) as usize])).is_some()
+    } else { kind != Kind::ChatGpt };
     CloseHandle(process);
-    if !ok || !kind.matches_path(&PathBuf::from(OsString::from_wide(&path[..len as usize]))) {
+    if !ok || !package_ok || !kind.matches_path(&PathBuf::from(OsString::from_wide(&path[..len as usize]))) {
         return None;
     }
     let ts = ((start.dwHighDateTime as u64) << 32) | start.dwLowDateTime as u64;
@@ -1172,8 +1178,11 @@ pub unsafe fn discover_managed(managed: &[Kind], hidden: &[Kind]) -> Vec<Client>
                 _ => None,
             }
         };
-        let candidate = if search.managed.is_empty() || (!visible && search.hidden.is_empty()) { None } else {
-            workspace_window_kind(w, false).filter(|k| search.managed.contains(k) && (visible || search.hidden.contains(k)))
+        let candidate = if !visible && search.hidden.is_empty() { None } else {
+            workspace_window_kind(w, false).filter(|k| {
+                (visible && *k == Kind::ChatGpt)
+                    || (search.managed.contains(k) && (visible || search.hidden.contains(k)))
+            })
         };
         let kind = normal.or(candidate);
         if let Some(kind) = kind {
@@ -1192,7 +1201,7 @@ pub unsafe fn discover_managed(managed: &[Kind], hidden: &[Kind]) -> Vec<Client>
                     id: next_client_id(),
                     generation: next_generation(),
                     kind,
-                    workspace_candidate: search.managed.contains(&kind),
+                    workspace_candidate: search.managed.contains(&kind) || kind == Kind::ChatGpt,
                     login_candidate: kind != Kind::ChatGpt && candidate == Some(kind),
                     hwnd: w,
                     pid,

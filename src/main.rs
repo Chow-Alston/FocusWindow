@@ -2205,7 +2205,7 @@ impl App {
             let exact_reattach = reattach
                 .iter()
                 .any(|t| t.matches(c.hwnd as usize, c.pid, c.start_time));
-            if exact_reattach || startup_auto_attach || self.workspace_managed.contains(&c.kind) {
+            if exact_reattach || (startup_auto_attach && c.kind != Kind::ChatGpt) || self.workspace_managed.contains(&c.kind) {
                 let _ = c.attach(self.host);
             }
             // A login window may disappear or hide when the client creates its actual main HWND.

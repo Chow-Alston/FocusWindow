@@ -874,8 +874,8 @@ pub fn compute_layout(
     let settings_y = divider_y + 5.0 + bot_gap;
 
     let app_top = rail[1] + top_h;
-    let app_rows = std::array::from_fn(|i| [rail[0] + 6.0, app_top + i as f32 * 40.0, rail_w - 12.0, 38.0]);
-    let split_btn = [rail[0] + 6.0, app_top + 122.0, rail_w - 12.0, 34.0];
+    let app_rows = std::array::from_fn(|i| [rail[0] + 6.0, app_top + i as f32 * 36.0, rail_w - 12.0, 34.0]);
+    let split_btn = [rail[0] + 6.0, app_top + 110.0, rail_w - 12.0, 30.0];
     let accounts_top = app_top + 162.0;
     let account_clip = [rail[0], accounts_top, rail_w, (bot_top - accounts_top).max(0.0)];
     let row_h = item_height(collapsed) as f32;
@@ -2858,7 +2858,7 @@ impl Canvas {
             };
             if !v.collapsed {
                 self.text_a(app.label(), [row[0] + 38.0, row[1] + 1.0, row[2] - 50.0, 20.0], F_MENU, p.ink, ta);
-                self.text_a(state.label(), [row[0] + 38.0, row[1] + 19.0, row[2] - 50.0, 17.0], F_SUB, status_rgb, ta);
+                self.text_a(state.label(), [row[0] + 38.0, row[1] + 17.0, row[2] - 50.0, 16.0], F_SUB, status_rgb, ta);
             }
             self.dot(row[0] + row[2] - 8.0, row[1] + 9.0, 3.0, status_rgb);
             if v.keyboard_focus && v.focus == hit { self.stroke(row, 10.0, 2.0, p.focus); }
@@ -2877,6 +2877,9 @@ impl Canvas {
         }
         if v.keyboard_focus && v.focus == Hit::Split { self.stroke(btn, 10.0, 2.0, p.focus); }
 
+        if !v.collapsed {
+            self.text_a("账号与窗口", [l.rail[0] + 15.0, l.account_clip[1] - 21.0, l.rail[2] - 30.0, 19.0], F_SUB, p.minor, ta);
+        }
         // 账号滚动区裁剪绘制
         self.active_target().0.PushAxisAlignedClip(
             &D2D_RECT_F {
@@ -2987,7 +2990,10 @@ impl Canvas {
                     ta,
                 );
                 self.text_a(
-                    &item.status,
+                    if item.failed.is_some() { "接入失败" }
+                    else if !item.embedded { "独立窗口" }
+                    else if is_active { "当前窗口" }
+                    else { "后台窗口" },
                     [tx, row[1] + 32.0, tw, 18.0],
                     F_SUB,
                     if item.failed.is_some() { p.danger } else { p.minor },
