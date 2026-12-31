@@ -53,6 +53,15 @@ impl WorkspaceSettings {
         }
     }
 
+    pub fn toggle_auto_start(&mut self, app: AppKind) {
+        let flag = match app {
+            AppKind::WeChat => &mut self.auto_start_wechat,
+            AppKind::Qq => &mut self.auto_start_qq,
+            AppKind::ChatGpt => &mut self.auto_start_chatgpt,
+        };
+        *flag = !*flag;
+    }
+
     pub fn startup_apps(&self) -> impl Iterator<Item = AppKind> + '_ {
         SUPPORTED_APPS.into_iter().filter(|app| self.auto_start(*app))
     }

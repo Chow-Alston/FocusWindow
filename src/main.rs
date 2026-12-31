@@ -491,6 +491,7 @@ impl App {
             autostart: desktop::autostart(),
             auto_attach: self.settings.auto_attach_enabled(),
             auto_check_update: self.settings.auto_check_update,
+            workspace: self.settings.workspace.clone(),
             current_version: updater::CURRENT_VERSION.to_owned(),
             update: self.update_view(),
             status,
@@ -1303,6 +1304,28 @@ impl App {
         }
     }
 
+    unsafe fn split_slots(&self, area: RECT) -> Option<[(usize, RECT); 2]> {
+        if !self.settings.workspace.split { return None; }
+        let active = self.active_index()?;
+        let c = self.clients.get(active)?;
+        if c.embedded.is_none() || !c.valid() || c.hidden_by_close() { return None; }
+        let other = self.clients.iter().enumerate().find(|(i, other)| {
+            *i != active && other.kind != c.kind && other.embedded.is_some()
+                && other.valid() && !other.hidden_by_close()
+        })?.0;
+        let dpi = GetDpiForWindow(self.host).max(96) as i32;
+        let [left, right] = workspace::horizontal_split(
+            workspace::Area { x: area.left, y: area.top,
+                width: area.right - area.left, height: area.bottom - area.top },
+            self.settings.workspace.split_percent, ui::scale(8, dpi), ui::scale(540, dpi)
+        )?;
+        let to_rect = |a: workspace::Area| RECT {
+            left: a.x, top: a.y, right: a.x + a.width, bottom: a.y + a.height
+        };
+        // Stable order when focus changes between the two panes.
+        Some([(active.min(other), to_rect(left)), (active.max(other), to_rect(right))])
+    }
+
     unsafe fn sync_surfaces(&mut self) -> SyncOutcome {
         let live = IsWindowVisible(self.host) != 0
             && IsIconic(self.host) == 0
@@ -1311,16 +1334,18 @@ impl App {
         let mut probe_parked = false;
         let area = ui::embed_area(self.host, self.settings.collapsed);
         let active_idx = self.active_index();
+        let slots = self.split_slots(area);
         // 先迁回并贴合显示活动窗，再停靠其余窗口，避免短暂暴露主窗 DComp 底色或标脏右侧客户区。
         if live {
             if let Some(a) = active_idx {
                 let c = &mut self.clients[a];
                 if c.embedded.is_some() && c.valid() && !c.hidden_by_close() {
-                    match c.sync_surface(self.host, true, true, area) {
+                    let target = slots.and_then(|s| s.into_iter().find(|(i, _)| *i == a).map(|(_, r)| r)).unwrap_or(area);
+                    match c.sync_surface(self.host, true, true, target) {
                         client::SurfaceSync::Restored => {
                             outcome.restored = true;
                             if !self.resizing {
-                                c.place(area, true, true, false, true);
+                                c.place(target, true, true, false, true);
                             }
                         }
                         client::SurfaceSync::Deferred => outcome.deferred = true,
@@ -1335,7 +1360,8 @@ impl App {
             }
             if c.embedded.is_some() && c.valid() && !c.hidden_by_close() {
                 let was_parked = c.parked();
-                match c.sync_surface(self.host, live, active_idx == Some(i), area) {
+                let slot = slots.and_then(|s| s.into_iter().find(|(j, _)| *j == i).map(|(_, r)| r));
+                match c.sync_surface(self.host, live, active_idx == Some(i) || slot.is_some(), slot.unwrap_or(area)) {
                     client::SurfaceSync::Restored => outcome.restored = true,
                     client::SurfaceSync::Deferred => {
                         outcome.deferred = true;
@@ -1417,12 +1443,22 @@ impl App {
     unsafe fn position_clients(&mut self, area: RECT, reorder: bool) {
         let visible = self.current().is_some_and(|c| c.embedded.is_some());
         let active_idx = self.active_index();
-        if let Some(c) = self.current() {
-            c.place(area, true, visible, self.resizing, reorder);
-        }
-        for (i, c) in self.clients.iter().enumerate() {
-            if active_idx != Some(i) {
-                c.place(area, false, visible, self.resizing, reorder);
+        if let Some(slots) = self.split_slots(area) {
+            for (i, c) in self.clients.iter().enumerate() {
+                if let Some((_, target)) = slots.iter().find(|(j, _)| *j == i) {
+                    c.place(*target, true, visible, self.resizing, reorder);
+                } else {
+                    c.place(area, false, false, false, reorder);
+                }
+            }
+        } else {
+            if let Some(c) = self.current() {
+                c.place(area, true, visible, self.resizing, reorder);
+            }
+            for (i, c) in self.clients.iter().enumerate() {
+                if active_idx != Some(i) {
+                    c.place(area, false, visible, self.resizing, reorder);
+                }
             }
         }
         if visible && !self.resizing {
@@ -1750,7 +1786,10 @@ impl App {
                 .embedded
                 .as_ref()
                 .is_none_or(|e| IsWindowVisible(e.pane) != 0 && !self.clients[i].parked());
-        if switching {
+        if self.settings.workspace.split {
+            self.deferred_work = None;
+            self.layout();
+        } else if switching {
             let new_hwnd = self.clients[i].hwnd as usize;
             let old_hwnd = prev_idx.map(|p| self.clients[p].hwnd as usize);
             let pause_new = badge::pause_guard_for(new_hwnd, badge::PAUSE_WAIT_TIMEOUT);
@@ -2769,10 +2808,15 @@ impl App {
             self.keyboard_focus = false;
             self.redraw_host();
         }
-        if self
-            .current()
-            .is_some_and(|c| c.embedded.as_ref().is_some_and(|e| e.pane == pane))
-        {
+        if self.settings.workspace.split {
+            if let Some(i) = self.clients.iter().position(|c| c.embedded.as_ref().is_some_and(|e| e.pane == pane) && !c.parked()) {
+                self.active_id = Some(self.clients[i].id);
+                self.focused_id = self.active_id;
+                self.sync_render();
+                self.invalidate_host();
+            }
+        }
+        if self.current().is_some_and(|c| c.embedded.as_ref().is_some_and(|e| e.pane == pane)) {
             self.focus_current_client(false);
         }
     }
@@ -4336,6 +4380,27 @@ unsafe fn run_pending_modal(host: HWND) {
                                 }
                             });
                         }
+                        dialogs::SettingsAction::ToggleAppStartup(kind) => {
+                            APP.with(|cell| {
+                                if let Ok(mut s) = cell.try_borrow_mut() {
+                                    if let Some(app) = s.as_mut() {
+                                        app.settings.workspace.toggle_auto_start(kind);
+                                        app.save();
+                                    }
+                                }
+                            });
+                        }
+                        dialogs::SettingsAction::ToggleSplit => {
+                            APP.with(|cell| {
+                                if let Ok(mut s) = cell.try_borrow_mut() {
+                                    if let Some(app) = s.as_mut() {
+                                        app.settings.workspace.split = !app.settings.workspace.split;
+                                        app.save();
+                                        app.layout();
+                                    }
+                                }
+                            });
+                        }
                         dialogs::SettingsAction::ToggleAutoCheckUpdate => {
                             APP.with(|cell| {
                                 if let Ok(mut s) = cell.try_borrow_mut() {
@@ -4399,6 +4464,7 @@ unsafe fn run_pending_modal(host: HWND) {
                             autostart: desktop::autostart(),
                             auto_attach: true,
                             auto_check_update: true,
+                            workspace: workspace::WorkspaceSettings::default(),
                             current_version: updater::CURRENT_VERSION.to_owned(),
                             update: updater::UpdateView::Idle,
                             status: status_msg,
