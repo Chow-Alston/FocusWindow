@@ -182,6 +182,7 @@ fn default_true() -> bool {
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    pub workspace: crate::workspace::WorkspaceSettings,
     pub theme: usize,
     pub collapsed: bool,
     pub window: Option<[i32; 4]>,
@@ -197,6 +198,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            workspace: crate::workspace::WorkspaceSettings::default(),
             theme: 0,
             collapsed: false,
             window: None,
