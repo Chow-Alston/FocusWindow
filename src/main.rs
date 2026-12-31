@@ -3791,7 +3791,7 @@ impl App {
                     9 => ui::Hit::HeroPrimary,
                     10 => ui::Hit::HeroSecondary,
                     11 => ui::Hit::HeroLink,
-                    12 => workspace::SUPPORTED_APPS.get(lp as usize).copied().map(ui::Hit::App).unwrap_or(ui::Hit::None),
+                    12 if (0..3).contains(&lp) => ui::Hit::App(lp as usize),
                     13 => ui::Hit::Split,
                     14 => ui::Hit::SplitDivider,
                     _ => ui::Hit::None,
