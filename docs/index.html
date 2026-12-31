@@ -12,16 +12,16 @@
       }
     } catch (_) {}
   </script>
-  <title>Focus Window — 把微信、QQ、飞书、钉钉和企业微信收进一个窗口</title>
-  <meta name="description" content="Focus Window 把微信、QQ、飞书、钉钉和企业微信收进一个窗口，点侧栏头像就能切换账号。免安装，仅支持 Windows 11 x64。">
+  <title>Focus Window — 把微信、QQ、飞书、钉钉和企业微信，收进一个窗口</title>
+  <meta name="description" content="把微信、QQ、飞书、钉钉和企业微信收进一个窗口，点一下左边头像就能秒切账号。不用安装、不占内存、绝不看聊天记录，仅支持 Windows 11。">
   <meta name="theme-color" content="#edf1f7" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#111214" media="(prefers-color-scheme: dark)">
   <link rel="icon" type="image/png" href="./assets/focus-window.png">
   <link rel="apple-touch-icon" href="./assets/focus-window.png">
   <meta property="og:type" content="website">
   <meta property="og:locale" content="zh_CN">
-  <meta property="og:title" content="Focus Window — 把微信、QQ、飞书、钉钉和企业微信收进一个窗口">
-  <meta property="og:description" content="把微信、QQ、飞书、钉钉和企业微信收进一个窗口，点侧栏头像就能切换账号。免安装，仅支持 Windows 11 x64。">
+  <meta property="og:title" content="Focus Window — 把微信、QQ、飞书、钉钉和企业微信，收进一个窗口">
+  <meta property="og:description" content="点一下左边头像就能秒切账号。不用安装、不占内存、绝不看聊天记录，双击打开就能用。">
   <meta property="og:url" content="https://oct1atjoe.github.io/FocusWindow/">
   <meta property="og:image" content="https://oct1atjoe.github.io/FocusWindow/assets/preview-light.png">
   <meta name="twitter:card" content="summary_large_image">
@@ -31,75 +31,23 @@
 <body id="top">
   <a class="skip-link" href="#main-title">跳至主要内容</a>
 
-  <!-- 桌面端左侧固定导航轨；移动端收起为顶部紧凑栏 -->
-  <header class="site-chrome">
-    <div class="orbit-rail">
-      <a class="orbit-brand" href="#top" aria-label="Focus Window 返回顶部">
-        <img src="./assets/focus-window.png" width="36" height="36" alt="">
-        <span class="brand-wordmark">Focus Window</span>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="#top" aria-label="Focus Window 返回顶部">
+        <img src="./assets/focus-window.png" width="32" height="32" alt="">
+        <span class="brand-name">Focus Window</span>
       </a>
 
-      <nav class="orbit-nav" aria-label="页面导航">
-        <a href="#top" data-nav="top" aria-current="location">
-          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M4 10.5 12 4l8 6.5V19a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19z"/>
-            <path d="M9.5 20.5v-5.5a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v5.5"/>
-          </svg>
-          <span class="nav-label">概览</span>
-        </a>
-        <a href="#features" data-nav="features">
-          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-            <rect x="4" y="4" width="7" height="7" rx="2"/>
-            <rect x="13" y="4" width="7" height="7" rx="2"/>
-            <rect x="4" y="13" width="7" height="7" rx="2"/>
-            <rect x="13" y="13" width="7" height="7" rx="2"/>
-          </svg>
-          <span class="nav-label">功能</span>
-        </a>
-        <a href="#download" data-nav="download">
-          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M12 4v11"/>
-            <polyline points="7.5 11 12 15.5 16.5 11"/>
-            <path d="M5 19h14"/>
-          </svg>
-          <span class="nav-label">下载</span>
-        </a>
-        <a href="#privacy" data-nav="privacy">
-          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M12 3l7 3v5c0 4.8-3 8.6-7 10-4-1.4-7-5.2-7-10V6l7-3z"/>
-            <polyline points="9 12 11.2 14.2 15.5 9.8"/>
-          </svg>
-          <span class="nav-label">隐私</span>
-        </a>
-        <a href="#start" data-nav="start">
-          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-            <circle cx="12" cy="12" r="8.5"/>
-            <polygon points="10 8.5 16 12 10 15.5 10 8.5"/>
-          </svg>
-          <span class="nav-label">上手</span>
-        </a>
-        <a href="#shortcuts" data-nav="shortcuts" aria-label="键盘操作">
-          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-            <rect x="3" y="6" width="18" height="12" rx="3"/>
-            <line x1="7" y1="10" x2="7.01" y2="10"/>
-            <line x1="11" y1="10" x2="11.01" y2="10"/>
-            <line x1="15" y1="10" x2="15.01" y2="10"/>
-            <line x1="8" y1="14" x2="16" y2="14"/>
-          </svg>
-          <span class="nav-label">键盘操作</span>
-        </a>
-        <a href="#faq" data-nav="faq">
-          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-            <circle cx="12" cy="12" r="8.5"/>
-            <path d="M9.6 9.6a2.5 2.5 0 0 1 4.8.9c0 1.6-2.4 2-2.4 3.5"/>
-            <line x1="12" y1="17" x2="12.01" y2="17"/>
-          </svg>
-          <span class="nav-label">常见问题</span>
-        </a>
+      <nav class="top-nav" aria-label="页面导航">
+        <a href="#features" data-nav="features">功能</a>
+        <a href="#download" data-nav="download">下载</a>
+        <a href="#privacy" data-nav="privacy">隐私</a>
+        <a href="#start" data-nav="start">怎么用</a>
+        <a href="#faq" data-nav="faq">常见问题</a>
       </nav>
 
-      <div class="orbit-footer">
-        <button type="button" class="theme-toggle" id="theme-toggle" aria-label="切换配色主题">
+      <div class="header-actions">
+        <button type="button" class="theme-toggle" id="theme-toggle" aria-label="切换浅色或深色主题">
           <span class="theme-opt theme-opt-to-dark">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
               <path d="M20 14.5A8 8 0 0 1 9.5 4a7 7 0 1 0 10.5 10.5z"/>
@@ -121,143 +69,299 @@
             <span class="visually-hidden">切换到浅色主题</span>
           </span>
         </button>
+        <a class="btn btn-primary btn-sm" href="#download">下载</a>
       </div>
     </div>
   </header>
 
   <main class="page-main">
-    <!-- Hero 首屏：左侧核心定位与下载动作，右侧双主题真机布局预览 -->
+    <!-- 居中大标题 Hero -->
     <section class="hero" aria-labelledby="main-title">
-      <div class="hero-copy">
-        <div class="hero-identity">
-          <img class="hero-logo" src="./assets/focus-window.png" width="56" height="56" alt="Focus Window 应用图标">
-          <h1 id="main-title" tabindex="-1">Focus Window</h1>
-        </div>
+      <ul class="hero-specs" aria-label="基本规格">
+        <li>Windows 11</li>
+        <li>免安装</li>
+        <li><span id="hero-version">v1.4.7</span></li>
+        <li><span id="hero-size">2.42 MB</span></li>
+      </ul>
 
-        <p class="hero-lead">把微信、QQ、飞书、钉钉和企业微信收进一个窗口，点侧栏头像就能切换账号。</p>
+      <h1 id="main-title" tabindex="-1">把微信、QQ、飞书、钉钉和企业微信，收进一个窗口</h1>
 
-        <ul class="hero-specs" aria-label="基本规格">
-          <li>Windows 11 x64</li>
-          <li>免安装</li>
-          <li id="hero-version">v1.4.7</li>
-          <li id="hero-size">2.42 MB</li>
-        </ul>
+      <p class="hero-lead">聊天软件开了一堆，切来切去太麻烦？点一下左边头像就能秒切账号。不用安装、不占内存、绝不看聊天记录，双击打开就能用。</p>
 
-        <div class="hero-actions">
-          <a class="btn btn-primary" href="https://dl.jinribeiwang.icu/latest/FocusWindow.exe">
-            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M12 4v11"/>
-              <polyline points="7.5 11 12 15.5 16.5 11"/>
-              <path d="M5 19h14"/>
-            </svg>
-            <span>下载 FocusWindow.exe</span>
-          </a>
-          <a class="btn btn-secondary" href="#download">查看更新日志</a>
-        </div>
-
-        <p class="hero-note">仅支持 Windows 11，macOS 版暂无。</p>
+      <div class="hero-actions">
+        <a class="btn btn-primary" href="https://dl.jinribeiwang.icu/latest/FocusWindow.exe">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 4v11"/>
+            <polyline points="7.5 11 12 15.5 16.5 11"/>
+            <path d="M5 19h14"/>
+          </svg>
+          <span>下载 FocusWindow.exe</span>
+        </a>
+        <a class="btn btn-secondary" href="#download">查看更新日志</a>
       </div>
 
+      <p class="hero-note">
+        <a class="text-link" href="https://github.com/Oct1AtJoe/FocusWindow/releases/latest/download/FocusWindow.exe">GitHub 备用下载</a>
+        <span aria-hidden="true"> · </span>
+        <span>仅支持 Windows 11，macOS 版暂无。</span>
+      </p>
+
+      <ul class="app-badges" aria-label="支持的聊天软件">
+        <li><span class="app-dot dot-wechat" aria-hidden="true"></span>微信</li>
+        <li><span class="app-dot dot-qq" aria-hidden="true"></span>QQ（效率模式）</li>
+        <li><span class="app-dot dot-feishu" aria-hidden="true"></span>飞书</li>
+        <li><span class="app-dot dot-dingtalk" aria-hidden="true"></span>钉钉</li>
+        <li><span class="app-dot dot-wecom" aria-hidden="true"></span>企业微信</li>
+      </ul>
+    </section>
+
+    <!-- 宽屏展示舞台 -->
+    <section class="stage-section" aria-label="界面与功能演示">
       <figure class="preview-stage" data-preview-mode="auto">
         <div class="preview-toolbar">
-          <span class="preview-caption">界面预览</span>
-          <div class="segmented" role="group" aria-label="预览图主题">
+          <span class="preview-label">界面预览</span>
+          <div class="segmented" role="group" aria-label="切换预览图浅色或深色">
             <button type="button" class="seg-btn" data-preview-btn="light" aria-pressed="false">浅色</button>
             <button type="button" class="seg-btn" data-preview-btn="dark" aria-pressed="false">深色</button>
           </div>
         </div>
-        <div class="preview-viewport">
-          <img class="preview-img preview-img-light" src="./assets/preview-light.png" width="1920" height="1200" alt="Focus Window 浅色主题界面预览（示例为微信 / QQ 窗口）：左侧是账号和工具栏，右侧是已接入的聊天主窗口" decoding="async">
-          <img class="preview-img preview-img-dark" src="./assets/preview-dark.png" width="1920" height="1200" alt="Focus Window 深色主题界面预览（示例为微信 / QQ 窗口）：左侧是账号和工具栏，右侧是已接入的聊天主窗口" decoding="async">
+
+        <div class="stage-layout">
+          <div class="preview-viewport">
+            <img class="preview-img preview-img-light" id="stage-img-light" src="./assets/preview-light.png" width="1920" height="1200" alt="Focus Window 浅色界面预览：微信、QQ、飞书、钉钉、企业微信都在左侧一列，点一下头像即可切换" decoding="async">
+            <img class="preview-img preview-img-dark" id="stage-img-dark" src="./assets/preview-dark.png" width="1920" height="1200" alt="Focus Window 深色界面预览：微信、QQ、飞书、钉钉、企业微信都在左侧一列，点一下头像即可切换" decoding="async">
+          </div>
+
+          <div class="stage-tabs" role="group" aria-label="选择要查看的演示场景">
+            <button type="button" class="stage-tab" data-stage="overview" aria-pressed="true">
+              <span class="stage-tab-icon" aria-hidden="true">
+                <svg class="icon" viewBox="0 0 24 24">
+                  <rect x="4" y="4" width="7" height="7" rx="2"/>
+                  <rect x="13" y="4" width="7" height="7" rx="2"/>
+                  <rect x="4" y="13" width="7" height="7" rx="2"/>
+                  <rect x="13" y="13" width="7" height="7" rx="2"/>
+                </svg>
+              </span>
+              <span class="stage-tab-body">
+                <strong class="stage-tab-title">五个软件，点头像秒切</strong>
+                <span class="stage-tab-desc">所有账号排在左边一列，未读数字一眼看清。</span>
+              </span>
+            </button>
+
+            <button type="button" class="stage-tab" data-stage="drag" aria-pressed="false">
+              <span class="stage-tab-icon" aria-hidden="true">
+                <svg class="icon" viewBox="0 0 24 24">
+                  <path d="M8 7h11M15 3l4 4-4 4"/>
+                  <path d="M16 17H5M9 13l-4 4 4 4"/>
+                </svg>
+              </span>
+              <span class="stage-tab-body">
+                <strong class="stage-tab-title">拖进来就合并，拖出去就独立</strong>
+                <span class="stage-tab-desc">松手自动收进来，拖出头像就能弹出。</span>
+              </span>
+            </button>
+
+            <button type="button" class="stage-tab" data-stage="pin" aria-pressed="false">
+              <span class="stage-tab-icon" aria-hidden="true">
+                <svg class="icon" viewBox="0 0 24 24">
+                  <path d="M9 4h6l-1 6 3 3H7l3-3-1-6z"/>
+                  <line x1="12" y1="13" x2="12" y2="20"/>
+                </svg>
+              </span>
+              <span class="stage-tab-body">
+                <strong class="stage-tab-title">一键置顶，查资料不用来回切</strong>
+                <span class="stage-tab-desc">点图钉浮在最前面，再点随时取消。</span>
+              </span>
+            </button>
+
+            <button type="button" class="stage-tab" data-stage="keys" aria-pressed="false">
+              <span class="stage-tab-icon" aria-hidden="true">
+                <svg class="icon" viewBox="0 0 24 24">
+                  <rect x="3" y="6" width="18" height="12" rx="3"/>
+                  <line x1="7" y1="10" x2="7.01" y2="10"/>
+                  <line x1="12" y1="10" x2="12.01" y2="10"/>
+                  <line x1="17" y1="10" x2="17.01" y2="10"/>
+                  <line x1="8" y1="14" x2="16" y2="14"/>
+                </svg>
+              </span>
+              <span class="stage-tab-body">
+                <strong class="stage-tab-title">自定义快捷键，随时隐藏或直达账号</strong>
+                <span class="stage-tab-desc">设老板键收进托盘，或给账号单独绑键。</span>
+              </span>
+            </button>
+          </div>
         </div>
-        <figcaption class="preview-figcaption">左侧是账号和工具栏，右侧承载已接入的聊天主窗口（预览图仅示意微信 / QQ 界面；实际使用支持接入微信、QQ、飞书、钉钉 9.x 与企业微信）。侧栏可收起，支持浅色和深色主题。</figcaption>
+
+        <figcaption class="preview-figcaption" id="stage-caption">微信、QQ、飞书、钉钉、企业微信都在左边一列，点一下就切换，未读数字一眼看清。</figcaption>
       </figure>
     </section>
 
-    <!-- 能做什么 -->
+    <!-- 3 条横向功能带 -->
     <section class="section" id="features" aria-labelledby="features-title">
       <div class="section-head">
-        <h2 id="features-title">能做什么</h2>
+        <h2 id="features-title">日常用起来顺手在哪</h2>
+        <p class="section-desc">不加多余花样，只把多账号聊天最烦的几件事理顺。</p>
       </div>
 
-      <div class="feature-lead-grid">
-        <article class="feature-lead">
-          <svg class="icon feature-icon" viewBox="0 0 24 24" aria-hidden="true">
-            <rect x="4" y="4" width="7" height="7" rx="2"/>
-            <rect x="13" y="4" width="7" height="7" rx="2"/>
-            <rect x="4" y="13" width="7" height="7" rx="2"/>
-            <rect x="13" y="13" width="7" height="7" rx="2"/>
-          </svg>
-          <h3>多个账号，一个窗口</h3>
-          <p>把微信、QQ、飞书、钉钉 9.x 与企业微信主窗口收进同一个界面，点左侧头像就能切换；飞书文档与会议窗口会自动区分，不会误收。</p>
+      <div class="feature-bands">
+        <article class="feature-band">
+          <div class="band-copy">
+            <h3>新消息不漏看，也不用挨个翻列表</h3>
+            <p>五个软件都缩在一起，不会把重要消息藏进后台。哪几个号有新消息、各差多少条，鼠标移到托盘图标上就能看到。</p>
+          </div>
+          <ul class="band-card">
+            <li>
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M6 10a6 6 0 1 1 12 0c0 4.5 2 6 2 6H4s2-1.5 2-6"/>
+                <path d="M10 19a2 2 0 0 0 4 0"/>
+              </svg>
+              <div>
+                <strong>托盘闪烁提醒</strong>
+                <span>有新消息及时提示，任务栏图标同步显示未读总数。</span>
+              </div>
+            </li>
+            <li>
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="4" y="5" width="16" height="14" rx="3"/>
+                <line x1="8" y1="10" x2="16" y2="10"/>
+                <line x1="8" y1="14" x2="13" y2="14"/>
+              </svg>
+              <div>
+                <strong>鼠标悬停看各账号未读数</strong>
+                <span>不用挨个点开，一眼看清是哪个号来的消息。</span>
+              </div>
+            </li>
+            <li>
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                <polyline points="9 10 4 15 9 20"/>
+                <path d="M20 4v7a4 4 0 0 1-4 4H4"/>
+              </svg>
+              <div>
+                <strong>点一下直接跳进未读聊天</strong>
+                <span>就算未读会话被刷到列表下面，也会自动滚过去打开。</span>
+              </div>
+            </li>
+            <li>
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="12" cy="12" r="8"/>
+                <circle cx="16.5" cy="7.5" r="2.5" fill="currentColor" stroke="none"/>
+              </svg>
+              <div>
+                <strong>免打扰群只留小红点</strong>
+                <span>不会一直乱闪打断工作，想看时点开就行。</span>
+              </div>
+            </li>
+          </ul>
         </article>
 
-        <article class="feature-lead">
-          <svg class="icon feature-icon" viewBox="0 0 24 24" aria-hidden="true">
-            <rect x="3" y="4" width="18" height="16" rx="4"/>
-            <line x1="9" y1="4" x2="9" y2="20"/>
-          </svg>
-          <h3>侧栏可收可展</h3>
-          <p>展开显示头像、备注和按钮，收起只剩一列图标；支持拖动排序、修改备注且不占用额外标题栏，最小化和恢复过渡更顺滑。</p>
+        <article class="feature-band feature-band-flip">
+          <div class="band-copy">
+            <h3>副屏、高分屏随便拖，怎么顺手怎么来</h3>
+            <p>笔记本外接显示器很常见，不管主副屏是不是一样清晰，窗口拖过去都稳稳当当。侧栏样式、账号顺序和启动习惯都由你定。</p>
+          </div>
+          <ul class="band-card">
+            <li>
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="2.5" y="6" width="11" height="9" rx="2"/>
+                <rect x="14.5" y="9" width="7" height="6" rx="1.5"/>
+                <line x1="6" y1="18" x2="10" y2="18"/>
+              </svg>
+              <div>
+                <strong>多屏来回拖不变形</strong>
+                <span>不同分辨率和缩放比例的屏幕之间拖动，不缩水、不闪烁。</span>
+              </div>
+            </li>
+            <li>
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="3" y="4" width="18" height="16" rx="3.5"/>
+                <line x1="9" y1="4" x2="9" y2="20"/>
+              </svg>
+              <div>
+                <strong>左侧栏随时收展</strong>
+                <span>展开看头像和备注，收起只留一列图标，省出更多聊天空间。</span>
+              </div>
+            </li>
+            <li>
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="9" cy="9" r="3"/>
+                <path d="M4 18.5a5 5 0 0 1 10 0"/>
+                <circle cx="17.5" cy="10" r="2"/>
+                <path d="M15.5 17.5a3.5 3.5 0 0 1 5 0"/>
+              </svg>
+              <div>
+                <strong>排序、头像、备注自定义</strong>
+                <span>拖着头像调顺序，右键换备注、选本地头像或色块首字。</span>
+              </div>
+            </li>
+            <li>
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M12 3v9"/>
+                <path d="M7.5 6.5a7.5 7.5 0 1 0 9 0"/>
+              </svg>
+              <div>
+                <strong>启动习惯自由开关</strong>
+                <span>开机自启、启动时是否自动收窗、老板键行为都能单独设置。</span>
+              </div>
+            </li>
+          </ul>
+        </article>
+
+        <article class="feature-band">
+          <div class="band-copy">
+            <h3>只管窗口，绝不碰你的聊天记录</h3>
+            <p>它就是一个把几个窗口摆在一起的小工具，没有复杂后台，也不会偷偷往外传东西。不想用了直接退出，所有窗口立刻回到原样。</p>
+          </div>
+          <ul class="band-card">
+            <li>
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M13 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V10z"/>
+                <polyline points="13 3 13 10 20 10"/>
+              </svg>
+              <div>
+                <strong>单文件 2 MB 出头</strong>
+                <span>不用安装、不捆绑多余组件，放进任意文件夹双击就跑。</span>
+              </div>
+            </li>
+            <li>
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M12 3l7 3v5c0 4.8-3 8.6-7 10-4-1.4-7-5.2-7-10V6l7-3z"/>
+                <polyline points="9 12 11.2 14.2 15.5 9.8"/>
+              </svg>
+              <div>
+                <strong>只看窗口外观和红点</strong>
+                <span>仅认一下左上角头像和未读红点，不读聊天文字也不存截图。</span>
+              </div>
+            </li>
+            <li>
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="12" cy="12" r="8.5"/>
+                <line x1="6" y1="6" x2="18" y2="18"/>
+              </svg>
+              <div>
+                <strong>不上传任何数据</strong>
+                <span>检查更新只带版本号，绝不收集账号、备注或使用记录。</span>
+              </div>
+            </li>
+            <li>
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M20 11a8 8 0 1 0-2.3 5.7"/>
+                <polyline points="20 5 20 11 14 11"/>
+              </svg>
+              <div>
+                <strong>退出后原样恢复</strong>
+                <span>在托盘退出时，所有聊天窗口立刻恢复独立，不丢消息不掉线。</span>
+              </div>
+            </li>
+          </ul>
         </article>
       </div>
-
-      <ul class="feature-rows">
-        <li class="feature-row">
-          <svg class="icon feature-icon" viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M6 10a6 6 0 1 1 12 0c0 4.5 2 6 2 6H4s2-1.5 2-6"/>
-            <path d="M10 19a2 2 0 0 0 4 0"/>
-            <circle cx="17.5" cy="6.5" r="2.5"/>
-          </svg>
-          <div>
-            <h3>新消息一眼看到</h3>
-            <p>未读统计仅认消息类未读。托盘和任务栏显示提醒与计数；悬停托盘弹出精简未读浮层（仅显示各账号行未读数，无总标题），点击托盘入口或右键未读项直达对应账号。</p>
-          </div>
-        </li>
-
-        <li class="feature-row">
-          <svg class="icon feature-icon" viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M5 12h14"/>
-            <path d="M12 5v14"/>
-            <rect x="3" y="3" width="18" height="18" rx="5"/>
-          </svg>
-          <div>
-            <h3>不会自动抢窗口</h3>
-            <p>启动后只列出已打开的微信、QQ、飞书、钉钉和企业微信主窗口，不强行接入；点「一键接入」或「添加账号」才收进来，也可点击「添加账号」内的对应平台卡直接启动客户端。想要启动时自动接入，可在设置里打开。</p>
-          </div>
-        </li>
-
-        <li class="feature-row">
-          <svg class="icon feature-icon" viewBox="0 0 24 24" aria-hidden="true">
-            <circle cx="9" cy="9" r="3.5"/>
-            <path d="M3.5 18.5a5.5 5.5 0 0 1 11 0"/>
-            <circle cx="17" cy="9.5" r="2.5"/>
-            <path d="M16 14.5a4 4 0 0 1 4.5 4"/>
-          </svg>
-          <div>
-            <h3>头像、备注和排序随你定</h3>
-            <p>侧栏支持账号头像（头像图只在内存、不存储）、备注首字或本地头像，随时修改备注与拖动排序；可识别到账号时重新登录后通常可沿用设置，无法可靠识别时不保证跨重启记忆。</p>
-          </div>
-        </li>
-
-        <li class="feature-row">
-          <svg class="icon feature-icon" viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M20 11a8 8 0 1 0-2.3 5.7"/>
-            <polyline points="20 5 20 11 14 11"/>
-          </svg>
-          <div>
-            <h3>更新、恢复与退出都省心</h3>
-            <p>在设置里检查更新，程序自动下载、校验并替换；最小化和从任务栏 / 托盘恢复保持流畅。退出时，所有已接入窗口恢复独立。</p>
-          </div>
-        </li>
-      </ul>
     </section>
 
     <!-- 下载与更新日志 -->
     <section class="section" id="download" aria-labelledby="download-title">
       <div class="section-head">
         <h2 id="download-title">下载与更新日志</h2>
-        <p class="section-desc">默认走国内加速直连下载，同时保留 GitHub Releases 备用下载与 SHA-256 校验。更新日志来自 Release 说明原文。</p>
+        <p class="section-desc">默认走国内加速下载，也提供 GitHub 备用链接和文件校验值。</p>
       </div>
 
       <div class="download-panel">
@@ -310,7 +414,7 @@
         </div>
 
         <div class="verify-bar">
-          <span class="verify-label">在 PowerShell 里校验</span>
+          <span class="verify-label">PowerShell 校验</span>
           <code class="verify-cmd" id="verify-cmd">Get-FileHash .\FocusWindow.exe -Algorithm SHA256</code>
           <span class="copy">
             <button type="button" class="copy-button copy-button-ghost" command="--copy" commandfor="verify-cmd" aria-label="复制 PowerShell 校验命令">
@@ -337,7 +441,6 @@
         </div>
 
         <div class="accordion release-list" id="release-list">
-          <!-- 内嵌最新降级内容；app.js 加载 releases.json 后自动替换为完整列表 -->
           <!-- fallback-release:start -->
           <details class="release-item" open>
             <summary>
@@ -378,117 +481,72 @@
       </div>
     </section>
 
-    <!-- 隐私说明 -->
+    <!-- 隐私说明与账号安全提示 -->
     <section class="section" id="privacy" aria-labelledby="privacy-title">
       <div class="section-head">
-        <h2 id="privacy-title">隐私说明</h2>
-        <p class="section-desc">只用到窗口上能看到的信息，不读聊天内容，也不上传数据。</p>
+        <h2 id="privacy-title">隐私说明与账号安全</h2>
+        <p class="section-desc">只用到窗口上本来就看得到的信息，不读聊天内容，也不偷偷上传。</p>
       </div>
 
-      <table class="boundary-table">
-        <caption class="visually-hidden">Focus Window 隐私说明对照</caption>
-        <thead>
-          <tr>
-            <th scope="col">Focus Window 会做什么</th>
-            <th scope="col">不会做什么</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr>
-            <td data-label="Focus Window 会做什么">使用微信、QQ、飞书或钉钉左上角本人头像按钮所提供的公开昵称（并结合窗口公开标识）与头像小图识别账号（企业微信仅在内存裁剪左上角头像小块，不做 OCR），头像图只在内存里、不存储；无法可靠识别时仅临时绑定，不保证跨重启记忆。</td>
-            <td data-label="不会做什么">不读聊天记录，不读进程内存，不碰聊天数据库，不保存任何截图。</td>
-          </tr>
-          <tr>
-            <td data-label="Focus Window 会做什么">仅统计消息类未读。微信 / QQ 在你主动点击「下一个未读」或托盘未读项时定位非免打扰会话；飞书 / 钉钉 / 企业微信仅从未读托盘入口主动点击触发，在当前可见范围内只核对角标小块颜色或控件位置，不读取聊天或存图，尝试打开列表中首个能确认的普通未读会话（跳过免打扰，不能确认就只切账号或停在「消息」页）。普通恢复不代点。</td>
-            <td data-label="不会做什么">禁止后台截屏，不读会话名称与聊天正文，不存图；普通恢复、手动切号或仅收到新消息时绝不代点会话。</td>
-          </tr>
-          <tr>
-            <td data-label="Focus Window 会做什么">检查更新和下载使用系统网络设置，只带版本号。</td>
-            <td data-label="不会做什么">不收集账号、备注或使用数据。</td>
-          </tr>
-        </tbody>
-      </table>
-    </section>
+      <div class="privacy-grid">
+        <article class="privacy-card">
+          <h3>会做什么</h3>
+          <ul>
+            <li>认一下窗口左上角的本人头像和公开昵称，方便把头像摆到侧栏、重启后尽量对上号。头像图只放在内存里，不存硬盘。</li>
+            <li>看一眼消息按钮上的红点和数字，用来在托盘和任务栏提醒你有几条新消息；免打扰群只留小红点，不乱闪。</li>
+            <li>只有你主动点托盘未读项或「下一个未读」时，才帮你在当前列表里切到对应未读聊天；平时切号或恢复窗口不会乱点。</li>
+            <li>检查更新走系统自带网络，只带版本号，下载后会核对大小和校验值。</li>
+          </ul>
+        </article>
 
-    <!-- 账号安全提示 -->
-    <section class="section" id="account-safety" aria-labelledby="safety-title">
-      <div class="section-head">
-        <h2 id="safety-title">账号安全提示</h2>
+        <article class="privacy-card privacy-card-muted">
+          <h3>绝不做什么</h3>
+          <ul>
+            <li>绝不读聊天记录、会话名字或输入框里的文字。</li>
+            <li>绝不翻看本地聊天数据库，也不修改或注入聊天软件本体。</li>
+            <li>绝不在后台悄悄截屏，不保存任何聊天画面或头像文件。</li>
+            <li>绝不收集、上传你的账号信息、备注名字或平时怎么用。</li>
+          </ul>
+        </article>
       </div>
 
-      <div class="compat-note">
-        <ul class="safety-list">
-          <li>Focus Window 不改动微信、QQ、飞书、钉钉或企业微信客户端，不碰账号数据；切换账号和打开未读会话，都只在你主动操作时发生。</li>
-          <li>但用第三方工具同时登录多个账号、把窗口嵌入其他程序，属于非官方用法，可能不符合各客户端的使用条款。</li>
-          <li>是否会被检测、限制或封号，取决于对应客户端的策略，作者无法保证，也不承担责任。重要账号请谨慎使用；如遇到风险提示或异常，请先停用并查看官方说明。</li>
-        </ul>
-      </div>
-    </section>
-
-    <!-- 怎么用 -->
-    <section class="section" id="start" aria-labelledby="start-title">
-      <div class="section-head">
-        <h2 id="start-title">怎么用</h2>
-      </div>
-
-      <ol class="steps-list">
-        <li>
-          <h3>下载并打开</h3>
-          <p>下载 <code>FocusWindow.exe</code>，放到任意文件夹，双击运行。</p>
-        </li>
-        <li>
-          <h3>登录微信、QQ、飞书、钉钉或企业微信</h3>
-          <p>像平时一样打开并登录账号；也可点击「添加账号」弹窗内的对应平台卡直接启动客户端。</p>
-        </li>
-        <li>
-          <h3>接入窗口</h3>
-          <p>程序会列出已打开的微信、QQ、飞书、钉钉和企业微信主窗口（飞书文档、会议窗口会分开，不会误收），点「一键接入」或「添加账号」选择要收进来的窗口。</p>
-        </li>
-        <li>
-          <h3>日常使用</h3>
-          <p>点左侧头像切换账号；点右上角关闭按钮会缩到托盘，不会退出。有未读时悬停托盘可看精简未读浮层（只列账号行未读数，无总标题）。</p>
-        </li>
-        <li>
-          <h3>退出</h3>
-          <p>在托盘点「退出并恢复所有窗口」，所有窗口恢复独立。</p>
-        </li>
-      </ol>
-
-      <aside class="compat-note" aria-label="使用与兼容性提示">
-        <strong>兼容性提示：</strong>支持 Windows 11 x64 上的微信、QQ（请使用「效率模式」）、桌面版飞书（自动区分文档 / 会议窗口）、钉钉 9.x 与企业微信主窗口；Lark 国际版同平台已适配但仅经过模拟验证，暂未完成真实客户端实机通过。若微信开启了「演示屏幕时隐藏微信主窗口」（系统防截屏保护），关闭后可重试接入。Focus Window 和各客户端需以相同权限运行；放在 <code>Program Files</code> 等只读目录时无法自动更新，会提示手动下载。
+      <aside class="safety-note" aria-label="第三方工具使用提示">
+        <h3>关于账号安全的一句实话</h3>
+        <p>Focus Window 不改聊天软件，也不提供自动发消息、群发或破解多开的功能。不过把第三方窗口摆在一起同时登好几个号，本质上仍属于非官方用法，各个软件怎么判定限制或封号风险，作者没法保证，也不能承担责任。主力重要账号建议自己权衡；要是收到异常提醒，先停用并按官方说明处理。</p>
       </aside>
     </section>
 
-    <!-- 基本键盘操作 -->
-    <section class="section" id="shortcuts" aria-labelledby="shortcuts-title">
+    <!-- 3 步上手 -->
+    <section class="section" id="start" aria-labelledby="start-title">
       <div class="section-head">
-        <h2 id="shortcuts-title">基本键盘操作</h2>
-        <p class="section-desc">焦点在左侧栏（非输入区）时生效；光标进入聊天客户端窗口后，按键交给对应客户端处理。</p>
+        <h2 id="start-title">三步上手</h2>
+        <p class="section-desc">不用装环境，也不用改聊天软件设置，一分钟就能摆好。</p>
       </div>
 
-      <table class="shortcuts-table">
-        <caption class="visually-hidden">基本键盘操作列表</caption>
-        <thead>
-          <tr>
-            <th scope="col">按键</th>
-            <th scope="col">作用</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr><td><kbd>Tab</kbd> / <span class="key-combo"><kbd>Shift</kbd> + <kbd>Tab</kbd></span></td><td>在侧栏按钮和账号间移动焦点</td></tr>
-          <tr><td><kbd>↑</kbd> / <kbd>↓</kbd></td><td>只移动账号焦点（不立即切换账号）</td></tr>
-          <tr><td><kbd>Enter</kbd> / <kbd>Space</kbd></td><td>激活当前焦点按钮或切换到选中账号</td></tr>
-          <tr><td><kbd>Esc</kbd></td><td>取消焦点环，或关闭弹窗与菜单</td></tr>
-        </tbody>
-      </table>
+      <ol class="steps-grid">
+        <li>
+          <span class="step-num" aria-hidden="true">1</span>
+          <h3>下载双击打开</h3>
+          <p>把 <code>FocusWindow.exe</code> 放到随便哪个文件夹，双击就能运行，先登录你想合并的微信、QQ、飞书、钉钉或企业微信。</p>
+        </li>
+        <li>
+          <span class="step-num" aria-hidden="true">2</span>
+          <h3>一键接入或拖进来</h3>
+          <p>点「一键接入」选窗口，或直接把聊天窗口拖进软件松手即可合并。</p>
+        </li>
+        <li>
+          <span class="step-num" aria-hidden="true">3</span>
+          <h3>切号、弹出、收托盘</h3>
+          <p>点左边头像切换账号，按住头像往外一拖就能弹出独立窗口；点右上角 × 会收进托盘，要彻底退出请右键托盘选择退出。</p>
+        </li>
+      </ol>
 
-      <div class="compat-note shortcuts-note">
-        <p>原侧栏专用快捷键与设置中的「快捷键」说明弹窗已移除，仅保留上方基本键盘操作及侧栏鼠标、托盘入口。在侧栏可点击收展、只看未读或「下一个未读」，拖动账号可调整顺序，右键可修改备注，在「添加账号」点击「刷新发现」仅查找已打开的窗口，启动客户端需点击其中的平台卡。</p>
-        <p>已接入的微信、QQ、钉钉与企业微信主窗口保留 <kbd>Esc</kbd> 防误脱离保护（避免误触关闭）；飞书默认不拦截 <kbd>Esc</kbd>，直接交由飞书自身处理。</p>
-      </div>
+      <aside class="compat-note" aria-label="使用前的兼容提醒">
+        <strong>使用前留意：</strong>QQ 需切到「效率模式」（经典模式窗口太窄没法放进来）；微信不要开启「演示屏幕时隐藏微信主窗口」；Focus Window 和各个聊天软件请保持一样的权限运行（不要一个管理员打开、一个普通打开）。
+      </aside>
     </section>
 
-    <!-- 常见问题 -->
+    <!-- 精简 FAQ -->
     <section class="section" id="faq" aria-labelledby="faq-title">
       <div class="section-head">
         <h2 id="faq-title">常见问题</h2>
@@ -496,52 +554,32 @@
 
       <div class="accordion faq-list">
         <details>
-          <summary>支持哪些客户端？钉钉、企业微信和 Lark 可以用吗？</summary>
-          <p>支持 Windows 11 桌面版微信、QQ（需切换为「效率模式」）、飞书（自动区分文档和会议窗口）、钉钉 9.x 与企业微信主窗口（均可添加或直接启动）。Lark 国际版按同平台适配，但目前仅经过模拟验证，尚未在真实客户端实机通过，不保证完整可用；macOS 版暂无。</p>
+          <summary>支持哪些软件和版本？Lark 或 macOS 能用吗？</summary>
+          <p>支持 Windows 11 上的微信（3.9 / 4.x）、QQ（需切换为「效率模式」）、桌面版飞书（会自动区分文档和会议窗口，不会误收）、钉钉 9.x 和企业微信。Lark 国际版做了适配但还没在真机完整验证；macOS 版暂时没有。</p>
         </details>
         <details>
-          <summary>打开后为什么没有自动接入？</summary>
-          <p>默认不自动收纳，点右侧「一键接入」或「添加账号」即可（也可在弹窗内直接启动客户端）；想启动时自动接入，到设置里打开。</p>
+          <summary>副屏、高分屏来回拖动兼容吗？</summary>
+          <p>兼容。就算主屏和副屏分辨率、缩放比例不一样（比如笔记本 3K 屏外接 1080p 副屏），拖来拖去也不会缩水、变形或闪屏。如果微信开了「演示屏幕时隐藏微信主窗口」，关掉那个开关就能正常接入。</p>
         </details>
         <details>
-          <summary>为什么「添加账号」里看不到最小化到托盘的客户端窗口？</summary>
-          <p>窗口不在屏幕上就识别不到。先点托盘图标打开主窗口，再刷新或接入。</p>
+          <summary>为什么打开后没有自动把窗口收进来？</summary>
+          <p>默认不抢窗口，打开后点「一键接入」「添加账号」，或者直接把聊天窗口拖进来就行。如果你希望每次启动都自动收窗，去设置里打开「启动时自动接入候选窗口」。另外，收在托盘里的窗口识别不到，先点开主窗口再接入。</p>
         </details>
         <details>
-          <summary>为什么飞书点未读提示或「下一个未读」时有时只切到账号？</summary>
-          <p>为避免读取聊天内容与保存截图，飞书仅从未读托盘入口主动点击触发，在当前可见范围内只核对角标小块颜色和控件位置，尝试打开列表中首个能确认的普通未读会话，跳过免打扰；不能确认就只切账号，不强行代点。侧栏「下一个未读」对飞书只切账号，普通恢复也不代点。</p>
+          <summary>退出或更新时会不会掉线、丢消息？</summary>
+          <p>不会。在托盘里选「退出并恢复所有窗口」，所有聊天窗口都会原样弹出、保持登录。应用内更新也会先安全恢复窗口再替换文件，重启后自动把刚才收进来的窗口接回去。注意不要在任务管理器里强行结束进程，也不要同时开两个 Focus Window。</p>
         </details>
         <details>
-          <summary>为什么提示把 QQ 切到「效率模式」？</summary>
-          <p>经典模式窗口太窄、聊天窗单独显示，没法嵌进来；切到效率模式即可。</p>
+          <summary>隐私安全吗？会不会有封号风险？</summary>
+          <p>程序不读聊天正文、不翻本地数据库、不存截图，也不上传任何使用数据。不过把多个账号放进第三方窗口管理工具属于非官方用法，各平台是否触发提示取决于对方策略，重要账号请自行评估风险。</p>
         </details>
         <details>
-          <summary>在各客户端里按 Esc 有什么区别？</summary>
-          <p>已接入的微信、QQ、钉钉与企业微信主窗口保留 Esc 防误脱离保护，防止误按隐藏窗口；飞书默认不拦截 Esc，直接交给飞书客户端自身处理。原侧栏专用快捷键与快捷键说明弹窗也已移除。</p>
+          <summary>快捷键怎么设？能和 Fly Island 这类灵动岛工具联动吗？</summary>
+          <p>在「设置 → 窗口与键位」里可以设老板键（一键收进托盘或最小化到任务栏），右键侧栏账号能单独给每个号绑快捷键直达；侧栏还支持 Tab、方向键、Enter / Space 操作。想对接 Fly Island 等第三方灵动岛工具时，可在设置里开启默认关闭的「本地未读状态接口」，只会在 <code>%APPDATA%\FocusWindow\status.json</code> 写入平台、匿名序号和未读数，不含正文与昵称，关闭或退出自动清理。</p>
         </details>
         <details>
-          <summary>配置和开机自启保存在哪？</summary>
-          <p>配置在 <code>%APPDATA%\FocusWindow\FocusWindow.json</code>（v1.3.2 起，首次启动会自动迁移旧位置配置）。开机自启默认关闭，移动或删除程序前请先关闭。</p>
-        </details>
-        <details>
-          <summary>切换版本或退出时要注意什么？</summary>
-          <p>同一时间只运行一个 Focus Window；退出时会自动恢复所有窗口，不要强制结束进程。</p>
-        </details>
-        <details>
-          <summary>自动更新安全吗？</summary>
-          <p>会走系统代理和证书设置；下载后校验大小和 SHA-256 再替换。</p>
-        </details>
-        <details>
-          <summary>可以把程序转发给别人吗？</summary>
-          <p>v1.3.1 起 Focus Window 为专有软件，保留所有权利。未经作者许可，请不要复制、修改或重新分发；详见<a class="text-link" href="#license">许可声明</a>。</p>
-        </details>
-        <details>
-          <summary>用 Focus Window 会不会被封号？</summary>
-          <p>Focus Window 不修改微信、QQ、飞书、钉钉或企业微信程序，不注入进程，也不提供自动发消息、批量操作或绕过多开限制的功能。但第三方工具同时登录多个账号、嵌入窗口属于非官方用法，存在被限制或封号的可能；风险请自行评估，重要账号请谨慎使用。</p>
-        </details>
-        <details>
-          <summary>有 macOS 版吗？</summary>
-          <p>暂时没有。问题和建议请到 <a class="text-link" href="https://github.com/Oct1AtJoe/FocusWindow/issues" target="_blank" rel="noopener noreferrer">GitHub Issues</a> 反馈，附上 Windows 和对应客户端版本、复现步骤，不要发聊天内容或账号信息。</p>
+          <summary>配置存在哪？可以把程序发给别人吗？</summary>
+          <p>配置文件在 <code>%APPDATA%\FocusWindow\FocusWindow.json</code>，程序放在只读目录（如 <code>Program Files</code>）时没法自动更新。v1.3.1 起 Focus Window 为专有软件，未经作者允许请勿复制或重新分发，详情见下方<a class="text-link" href="#license">许可声明</a>。</p>
         </details>
       </div>
     </section>
@@ -561,7 +599,7 @@
     <div class="footer-inner">
       <div class="footer-brand">
         <img src="./assets/focus-window.png" width="24" height="24" alt="">
-        <span>© 2026 Oct1AtJoe · Focus Window · Windows 11 x64</span>
+        <span>© 2026 Oct1AtJoe · Focus Window · Windows 11</span>
       </div>
       <nav class="footer-links" aria-label="页脚链接">
         <a href="https://github.com/Oct1AtJoe/FocusWindow/releases" target="_blank" rel="noopener noreferrer">Releases</a>

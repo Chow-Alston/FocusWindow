@@ -31,7 +31,7 @@
     }
   }
 
-  // 两态切换：切到当前渲染主题的反色；若反色恰与系统一致则移除存储以恢复跟随系统
+  // 两态切换：切到当前渲染主题的反色；若恰与系统一致则移除存储以恢复跟随系统
   const themeToggle = document.getElementById('theme-toggle');
   if (themeToggle) {
     themeToggle.addEventListener('click', () => {
@@ -58,9 +58,44 @@
     if (!readStoredScheme()) syncPreviewButtons();
   });
 
-  // 预览图独立切换（默认 auto 跟随整页主题）
+  // 预览舞台：浅/深切换 + 4 项场景切换
+  const STAGE_SCENES = {
+    overview: {
+      light: './assets/preview-light.png',
+      dark: './assets/preview-dark.png',
+      altLight: 'Focus Window 浅色界面预览：微信、QQ、飞书、钉钉、企业微信都在左侧一列，点一下头像即可切换',
+      altDark: 'Focus Window 深色界面预览：微信、QQ、飞书、钉钉、企业微信都在左侧一列，点一下头像即可切换',
+      caption: '微信、QQ、飞书、钉钉、企业微信都在左边一列，点一下就切换，未读数字一眼看清。',
+    },
+    drag: {
+      light: './assets/preview-drag-light.png',
+      dark: './assets/preview-drag-dark.png',
+      altLight: 'Focus Window 浅色拖拽合并预览：将聊天窗口拖入自动收进来，按住头像往外拖即可独立弹出',
+      altDark: 'Focus Window 深色拖拽合并预览：将聊天窗口拖入自动收进来，按住头像往外拖即可独立弹出',
+      caption: '把聊天窗口拖到软件里松手自动收进来；想单独放一边时，按住头像往外一拖就弹出。',
+    },
+    pin: {
+      light: './assets/preview-pin-light.png',
+      dark: './assets/preview-pin-dark.png',
+      altLight: 'Focus Window 浅色置顶预览：开启窗口置顶后，聊天窗口始终浮在最前面方便对照查资料',
+      altDark: 'Focus Window 深色置顶预览：开启窗口置顶后，聊天窗口始终浮在最前面方便对照查资料',
+      caption: '点一下边栏或右上角的图钉图标，窗口一直浮在最前面，再点一下随时取消。',
+    },
+    keys: {
+      light: './assets/preview-keys-light.png',
+      dark: './assets/preview-keys-dark.png',
+      altLight: 'Focus Window 浅色快捷键设置预览：支持老板键收进托盘或任务栏，以及单账号直达快捷键',
+      altDark: 'Focus Window 深色快捷键设置预览：支持老板键收进托盘或任务栏，以及单账号直达快捷键',
+      caption: '可以设老板键一键收进托盘或最小化到任务栏，也能给每个账号单独绑快捷键直达。',
+    },
+  };
+
   const previewStage = document.querySelector('.preview-stage');
   const previewBtns = Array.from(document.querySelectorAll('[data-preview-btn]'));
+  const stageBtns = Array.from(document.querySelectorAll('[data-stage]'));
+  const stageImgLight = document.getElementById('stage-img-light');
+  const stageImgDark = document.getElementById('stage-img-dark');
+  const stageCaption = document.getElementById('stage-caption');
 
   function syncPreviewButtons() {
     if (!previewStage) return;
@@ -79,6 +114,27 @@
     });
   }
   syncPreviewButtons();
+
+  function selectStage(key) {
+    const scene = STAGE_SCENES[key];
+    if (!scene) return;
+    if (stageImgLight) {
+      if (stageImgLight.getAttribute('src') !== scene.light) stageImgLight.src = scene.light;
+      stageImgLight.alt = scene.altLight;
+    }
+    if (stageImgDark) {
+      if (stageImgDark.getAttribute('src') !== scene.dark) stageImgDark.src = scene.dark;
+      stageImgDark.alt = scene.altDark;
+    }
+    if (stageCaption) stageCaption.textContent = scene.caption;
+    for (const btn of stageBtns) {
+      btn.setAttribute('aria-pressed', String(btn.dataset.stage === key));
+    }
+  }
+
+  for (const btn of stageBtns) {
+    btn.addEventListener('click', () => selectStage(btn.dataset.stage));
+  }
 
   // 复制按钮（Invoker Commands 优先，无原生 CommandEvent 时 click 回退）
   const copyTimers = new WeakMap();
@@ -154,7 +210,7 @@
     });
   }
 
-  // 加载版本清单。失败时保留发布脚本生成的页面内容。
+  // 加载版本清单；失败时保留 HTML 内嵌 fallback 内容
   function formatBytes(bytes) {
     const mb = (bytes / (1024 * 1024)).toFixed(2);
     return `${bytes.toLocaleString('en-US')} 字节（${mb} MB）`;
@@ -276,13 +332,13 @@
   }
   loadReleases();
 
-  // 左侧 Orbit 轨标随点击与滚动确定性同步当前区域（以 .hero 替代整页 body 作为顶部测算目标）
-  const navLinks = Array.from(document.querySelectorAll('.orbit-nav a[data-nav]'));
+  // 顶部导航随点击与滚动高亮当前区域
+  const navLinks = Array.from(document.querySelectorAll('.top-nav a[data-nav]'));
   const sections = navLinks
     .map((link) => {
       const id = link.dataset.nav;
-      const el = id === 'top' ? (document.querySelector('.hero') || document.body) : document.getElementById(id);
-      return el ? { id, link, el } : null;
+      const target = document.getElementById(id);
+      return target ? { id, link, el: target } : null;
     })
     .filter(Boolean);
 
@@ -307,16 +363,14 @@
 
     const getActiveId = () => {
       const scrollY = window.scrollY;
-      if (scrollY <= 4) return 'top';
       const maxScroll = document.documentElement.scrollHeight - window.innerHeight;
       if (maxScroll > 0 && scrollY >= maxScroll - 2) {
         return sections[sections.length - 1].id;
       }
       const padTop = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
-      const probeY = padTop + Math.min(96, Math.round(window.innerHeight * 0.12));
-      let active = 'top';
+      const probeY = padTop + Math.min(96, Math.round(window.innerHeight * 0.14));
+      let active = '';
       for (const item of sections) {
-        if (item.id === 'top') continue;
         if (item.el.getBoundingClientRect().top <= probeY) {
           active = item.id;
         } else {
@@ -334,11 +388,7 @@
 
     const updateCurrent = () => {
       rafId = 0;
-      if (lockedId) {
-        setCurrent(lockedId);
-        return;
-      }
-      setCurrent(getActiveId());
+      setCurrent(lockedId || getActiveId());
     };
 
     const scheduleUpdate = () => {
@@ -364,7 +414,7 @@
       clearTimeout(lockTimer);
       lockedId = targetId;
       setCurrent(targetId);
-      // ponytail: 无 scrollend 或已在目标位置不触发滚动时用 180ms 兜底解锁，滚动中由 scroll/scrollend 持续顺延或收尾
+      // ponytail: 无 scrollend 或已在目标位置不触发滚动时用 180ms 兜底解锁
       lockTimer = setTimeout(() => {
         lockedId = null;
         setCurrent(getActiveId());
@@ -378,7 +428,6 @@
       clearLock();
       setCurrent(getActiveId());
     }, { passive: true });
-    // 用户主动滚轮/触摸/翻页键时立刻解除点击锁，恢复实时跟随滚动
     for (const evt of ['wheel', 'touchstart']) {
       window.addEventListener(evt, clearLock, { passive: true });
     }
