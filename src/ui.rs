@@ -688,6 +688,8 @@ pub enum Hit {
     Fold,
     Account(usize),
     App(usize),
+    Split,
+    SplitDivider,
     NoUnreadReset,
     Add,
     Filter,
@@ -791,6 +793,8 @@ pub struct Layout {
     pub fold_btn: [f32; 4],
     pub rail_title: [f32; 4],
     pub app_rows: [[f32; 4]; 3],
+    pub split_btn: [f32; 4],
+    pub split_divider: Option<[f32; 4]>,
     pub account_clip: [f32; 4],
     pub account_rows: Vec<[f32; 4]>,
     pub no_unread_btn: Option<[f32; 4]>,
@@ -870,8 +874,9 @@ pub fn compute_layout(
     let settings_y = divider_y + 5.0 + bot_gap;
 
     let app_top = rail[1] + top_h;
-    let app_rows = std::array::from_fn(|i| [rail[0] + 6.0, app_top + i as f32 * 34.0, rail_w - 12.0, 32.0]);
-    let accounts_top = app_top + 108.0;
+    let app_rows = std::array::from_fn(|i| [rail[0] + 6.0, app_top + i as f32 * 40.0, rail_w - 12.0, 38.0]);
+    let split_btn = [rail[0] + 6.0, app_top + 122.0, rail_w - 12.0, 34.0];
+    let accounts_top = app_top + 162.0;
     let account_clip = [rail[0], accounts_top, rail_w, (bot_top - accounts_top).max(0.0)];
     let row_h = item_height(collapsed) as f32;
     let row_gap = if h_dip < 620.0 { 4.0 } else { 8.0 };
@@ -944,6 +949,8 @@ pub fn compute_layout(
         fold_btn,
         rail_title,
         app_rows,
+        split_btn,
+        split_divider: None,
         account_clip,
         account_rows,
         no_unread_btn,
@@ -965,6 +972,8 @@ pub fn compute_layout(
 
 impl Layout {
     pub fn hit_test_dip(&self, x: f32, y: f32) -> Hit {
+        if self.split_divider.is_some_and(|r| contains(r, x, y)) { return Hit::SplitDivider; }
+        if contains(self.split_btn, x, y) { return Hit::Split; }
         if self.show_vacant {
             if contains(self.win_close, x, y) {
                 return Hit::WinClose;
@@ -1026,6 +1035,8 @@ impl Layout {
             Hit::Fold => Some(self.fold_btn),
             Hit::Account(i) => self.account_rows.get(i).copied(),
             Hit::App(i) => self.app_rows.get(i).copied(),
+            Hit::Split => Some(self.split_btn),
+            Hit::SplitDivider => self.split_divider,
             Hit::NoUnreadReset => self.no_unread_btn,
             Hit::Add => Some(self.add_btn),
             Hit::Filter => Some(self.filter_btn),
@@ -1370,6 +1381,8 @@ pub(crate) fn color(value: u32) -> D2D1_COLOR_F {
 
 #[derive(Clone, Default)]
 pub struct HostView {
+    pub app_states: [workspace::AppState; 3],
+    pub split_enabled: bool,
     pub dark: bool,
     pub collapsed: bool,
     pub only_unread: bool,
@@ -2685,6 +2698,11 @@ impl Canvas {
     }
 
     unsafe fn draw_host_body(&mut self, v: &HostView, l: &Layout, p: Palette) {
+        if let Some(r) = l.split_divider {
+            self.fill(r, 0.0, p.frame);
+            let cy = r[1] + r[3] * 0.5;
+            self.fill([r[0] + r[2] * 0.25, cy - 22.0, r[2] * 0.5, 44.0], 2.0, if v.hover == Hit::SplitDivider { p.indicator } else { p.divider });
+        }
 
         // 右侧承载区（空态或独立/失败态）从 (side_dip, 0) 铺满，左侧带 20 DIP 圆角衔接外框
         let side_dip = side_width(v.collapsed) as f32;
@@ -2825,19 +2843,39 @@ impl Canvas {
         for (i, app) in workspace::SUPPORTED_APPS.into_iter().enumerate() {
             let row = l.app_rows[i];
             let hit = Hit::App(i);
+            let state = v.app_states[i];
             let kind = app.client_kind();
-            let running = v.visible_items.iter().any(|item| item.kind == kind && item.embedded);
             if v.hover == hit || v.pressed == hit {
                 self.fill(row, 10.0, p.rail_hover);
             }
             let icon_x = if v.collapsed { row[0] + (row[2] - 22.0) / 2.0 } else { row[0] + 8.0 };
-            self.draw_platform_badge(icon_x, row[1] + 5.0, 22.0, kind);
+            self.draw_platform_badge(icon_x, row[1] + 8.0, 22.0, kind);
+            let status_rgb = match state {
+                workspace::AppState::Running => 0x20B879,
+                workspace::AppState::Error => p.danger,
+                workspace::AppState::Starting | workspace::AppState::WaitingNetwork | workspace::AppState::Login => p.accent,
+                _ => p.minor,
+            };
             if !v.collapsed {
-                self.text_a(app.label(), [row[0] + 38.0, row[1], row[2] - 55.0, row[3]], F_MENU, p.ink, ta);
-                self.dot(row[0] + row[2] - 9.0, row[1] + 16.0, 3.0, if running { 0x20B879 } else { p.minor });
+                self.text_a(app.label(), [row[0] + 38.0, row[1] + 1.0, row[2] - 50.0, 20.0], F_MENU, p.ink, ta);
+                self.text_a(state.label(), [row[0] + 38.0, row[1] + 19.0, row[2] - 50.0, 17.0], F_SUB, status_rgb, ta);
             }
+            self.dot(row[0] + row[2] - 8.0, row[1] + 9.0, 3.0, status_rgb);
             if v.keyboard_focus && v.focus == hit { self.stroke(row, 10.0, 2.0, p.focus); }
         }
+        let btn = l.split_btn;
+        if v.split_enabled || v.hover == Hit::Split {
+            self.fill(btn, 10.0, p.rail_hover);
+        }
+        let icx = if v.collapsed { btn[0] + btn[2] / 2.0 } else { btn[0] + 19.0 };
+        let icy = btn[1] + btn[3] / 2.0;
+        let ink = if v.split_enabled { p.indicator } else { p.rail_icon };
+        self.stroke([icx - 10.0, icy - 7.0, 20.0, 14.0], 2.0, 1.5, ink);
+        self.line(icx, icy - 7.0, icx, icy + 7.0, 1.5, ink);
+        if !v.collapsed {
+            self.text_a(if v.split_enabled { "关闭分屏" } else { "左右分屏" }, [btn[0] + 38.0, btn[1], btn[2] - 50.0, btn[3]], F_MENU, ink, ta);
+        }
+        if v.keyboard_focus && v.focus == Hit::Split { self.stroke(btn, 10.0, 2.0, p.focus); }
 
         // 账号滚动区裁剪绘制
         self.active_target().0.PushAxisAlignedClip(

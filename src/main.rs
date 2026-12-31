@@ -270,6 +270,9 @@ struct App {
     workspace_managed: Vec<Kind>,
     workspace_pending: Vec<(Kind, Instant)>,
     workspace_network_pending: bool,
+    workspace_focus_target: Option<Kind>,
+    workspace_errors: [bool; 3],
+    split_drag: bool,
     workspace_tx: std::sync::mpsc::Sender<WorkspaceEvent>,
     workspace_rx: std::sync::mpsc::Receiver<WorkspaceEvent>,
     clients: Vec<Client>,
@@ -377,6 +380,9 @@ impl App {
             workspace_managed: vec![],
             workspace_pending: vec![],
             workspace_network_pending: false,
+            workspace_focus_target: None,
+            workspace_errors: [false; 3],
+            split_drag: false,
             workspace_tx,
             workspace_rx,
             clients: vec![],
@@ -1047,7 +1053,7 @@ impl App {
         let cur_state = self
             .current()
             .map(|c| (c.embedded.is_some(), pending_free));
-        ui::compute_layout(
+        let mut layout = ui::compute_layout(
             r.right,
             r.bottom,
             dpi,
@@ -1056,7 +1062,14 @@ impl App {
             self.only_unread,
             cur_state,
             self.scroll_y,
-        )
+        );
+        let area = ui::embed_area(self.host, self.settings.collapsed);
+        if let Some([(_, left), (_, right)]) = self.split_slots(area) {
+            let f = 96.0 / dpi as f32;
+            layout.split_divider = Some([left.right as f32 * f, left.top as f32 * f,
+                (right.left - left.right) as f32 * f, (left.bottom - left.top) as f32 * f]);
+        }
+        layout
     }
 
     unsafe fn screen_rect_for(&self, hit: ui::Hit) -> Option<RECT> {
@@ -1086,6 +1099,8 @@ impl App {
         let active_item = self.current().map(ui::ItemView::from);
         let pending_free = self.clients.iter().filter(|c| c.embedded.is_none()).count();
         let view = ui::HostView {
+            app_states: workspace::SUPPORTED_APPS.map(|app| self.workspace_state(app)),
+            split_enabled: self.settings.workspace.split,
             dark: self.dark,
             collapsed: self.settings.collapsed,
             only_unread: self.only_unread,
@@ -1129,7 +1144,9 @@ impl App {
     }
 
     unsafe fn invalidate_host(&self) {
-        if self.current().is_some_and(|c| c.embedded.is_some()) {
+        if self.settings.workspace.split {
+            InvalidateRect(self.host, null(), 0);
+        } else if self.current().is_some_and(|c| c.embedded.is_some()) {
             let area = ui::embed_area(self.host, self.settings.collapsed);
             InvalidateRect(
                 self.host,
@@ -1327,10 +1344,18 @@ impl App {
         let active = self.active_index()?;
         let c = self.clients.get(active)?;
         if c.embedded.is_none() || !c.valid() || c.hidden_by_close() { return None; }
-        let other = self.clients.iter().enumerate().find(|(i, other)| {
+        let active_app = workspace::AppKind::from_client_kind(c.kind);
+        let preferred = self.settings.workspace.split_apps.filter(|pair| pair[0] != pair[1]);
+        let wanted = preferred.filter(|pair| pair.contains(&active_app))
+            .and_then(|pair| pair.into_iter().find(|app| *app != active_app));
+        let eligible = |(i, other): &(usize, &Client)| {
             *i != active && other.kind != c.kind && other.embedded.is_some()
                 && other.valid() && !other.hidden_by_close()
-        })?.0;
+        };
+        let other = wanted.and_then(|app| self.clients.iter().enumerate()
+            .find(|entry| eligible(entry) && entry.1.kind == app.client_kind()).map(|(i, _)| i))
+            .or_else(|| self.clients.iter().enumerate().find(eligible).map(|(i, _)| i))?;
+        let other_app = workspace::AppKind::from_client_kind(self.clients[other].kind);
         let dpi = GetDpiForWindow(self.host).max(96) as i32;
         let [left, right] = workspace::horizontal_split(
             workspace::Area { x: area.left, y: area.top,
@@ -1340,8 +1365,27 @@ impl App {
         let to_rect = |a: workspace::Area| RECT {
             left: a.x, top: a.y, right: a.x + a.width, bottom: a.y + a.height
         };
-        // Stable order when focus changes between the two panes.
-        Some([(active.min(other), to_rect(left)), (active.max(other), to_rect(right))])
+        // Preserve the user's app order across focus changes and future restarts.
+        let order = match preferred {
+            Some(pair) if pair == [active_app, other_app] => [active, other],
+            Some(pair) if pair == [other_app, active_app] => [other, active],
+            _ => [active.min(other), active.max(other)],
+        };
+        Some([(order[0], to_rect(left)), (order[1], to_rect(right))])
+    }
+
+    unsafe fn toggle_workspace_split(&mut self) {
+        self.settings.workspace.split = !self.settings.workspace.split;
+        if self.settings.workspace.split {
+            let area = ui::embed_area(self.host, self.settings.collapsed);
+            if let Some(slots) = self.split_slots(area) {
+                self.settings.workspace.split_apps = Some(slots.map(|(i, _)| workspace::AppKind::from_client_kind(self.clients[i].kind)));
+            } else {
+                self.show_toast("请打开两个不同应用并适当拉宽窗口");
+            }
+        }
+        self.save();
+        self.layout();
     }
 
     unsafe fn sync_surfaces(&mut self) -> SyncOutcome {
@@ -1776,6 +1820,23 @@ impl App {
         let target_id = self.clients[i].id;
         let prev_idx = self.active_index();
         let same_account = prev_idx == Some(i);
+        if self.settings.workspace.split && !same_account && self.clients[i].embedded.is_some() {
+            if let Some(old) = prev_idx.filter(|old| self.clients[*old].embedded.is_some()) {
+                let from = workspace::AppKind::from_client_kind(self.clients[old].kind);
+                let to = workspace::AppKind::from_client_kind(self.clients[i].kind);
+                if from != to {
+                    let area = ui::embed_area(self.host, self.settings.collapsed);
+                    let pair = if let Some(slots) = self.split_slots(area) {
+                        let pair = slots.map(|(j, _)| workspace::AppKind::from_client_kind(self.clients[j].kind));
+                        workspace::replace_focused_pane(pair, from, to)
+                    } else { [from, to] };
+                    if self.settings.workspace.split_apps != Some(pair) {
+                        self.settings.workspace.split_apps = Some(pair);
+                        self.save();
+                    }
+                }
+            }
+        }
         let switching = !same_account
             && self.current().is_some_and(|c| c.embedded.is_some())
             && self.clients[i].embedded.is_some()
@@ -1974,15 +2035,39 @@ impl App {
         self.focus_current_client(false);
     }
 
-    unsafe fn request_workspace(&mut self, app: workspace::AppKind) {
+    unsafe fn workspace_state(&self, app: workspace::AppKind) -> workspace::AppState {
+        use workspace::AppState::*;
         let kind = app.client_kind();
+        if kind == Kind::ChatGpt && self.workspace_network_pending { return WaitingNetwork; }
+        if let Some(c) = self.clients.iter().find(|c| c.kind == kind && c.valid() && c.embedded.is_some() && !c.hidden_by_close()) {
+            return if c.is_login() || (c.login_candidate && c.account.is_none()) { Login } else { Running };
+        }
+        if self.workspace_pending.iter().any(|(k, _)| *k == kind) { return Starting; }
+        if self.workspace_errors[app.index()] { return Error; }
+        if self.clients.iter().any(|c| c.kind == kind && c.valid()) { return Existing; }
+        Offline
+    }
+
+    unsafe fn focus_workspace_target(&mut self) {
+        if let Some(kind) = self.workspace_focus_target {
+            if let Some(i) = self.clients.iter().position(|c| c.kind == kind && c.valid() && c.embedded.is_some() && !c.hidden_by_close()) {
+                self.workspace_focus_target = None;
+                self.select(i, true);
+            }
+        }
+    }
+
+    unsafe fn request_workspace(&mut self, app: workspace::AppKind, activate: bool) {
+        let kind = app.client_kind();
+        if activate { self.workspace_focus_target = Some(kind); }
+        self.workspace_errors[app.index()] = false;
         if self.workspace_pending.iter().any(|(k, _)| *k == kind) {
             self.show_toast(format!("{} 正在启动", kind.label()));
             return;
         }
         if let Some(i) = self.clients.iter().position(|c| c.kind == kind && c.valid()
             && c.embedded.is_some() && !c.hidden_by_close()) {
-            self.select(i, true);
+            if self.workspace_focus_target == Some(kind) { self.workspace_focus_target = None; self.select(i, true); }
             return;
         }
         if kind == Kind::ChatGpt {
@@ -2010,13 +2095,16 @@ impl App {
         self.scan();
         if let Some(i) = self.clients.iter().position(|c| c.kind == kind && c.valid() && c.embedded.is_some()) {
             self.workspace_pending.retain(|(k, _)| *k != kind);
-            self.select(i, true);
+            if self.workspace_focus_target == Some(kind) { self.workspace_focus_target = None; self.select(i, true); }
             return;
         }
         let ids: Vec<_> = self.clients.iter().filter(|c| c.kind == kind && c.valid()).map(|c| c.id).collect();
         if !ids.is_empty() {
-            self.dock_ids(&ids);
+            let (ok, failed) = self.dock_ids(&ids);
             self.workspace_pending.retain(|(k, _)| *k != kind);
+            if ok == 0 && failed > 0 { self.workspace_errors[workspace::AppKind::from_client_kind(kind).index()] = true; }
+            self.focus_workspace_target();
+            self.redraw_host();
             return;
         }
         SetTimer(self.host, WORKSPACE_TIMER, 200, None);
@@ -2039,12 +2127,18 @@ impl App {
                     self.workspace_network_pending = false;
                     match result {
                         Ok(()) => self.start_workspace_native(Kind::ChatGpt),
-                        Err(e) => self.show_toast(e),
+                        Err(e) => {
+                            self.workspace_errors[workspace::AppKind::ChatGpt.index()] = true;
+                            if self.workspace_focus_target == Some(Kind::ChatGpt) { self.workspace_focus_target = None; }
+                            self.show_toast(e);
+                        },
                     }
                 }
                 WorkspaceEvent::LaunchFinished(kind, Err(e)) => {
                     self.workspace_pending.retain(|(k, _)| *k != kind);
                     self.workspace_managed.retain(|k| *k != kind);
+                    self.workspace_errors[workspace::AppKind::from_client_kind(kind).index()] = true;
+                    if self.workspace_focus_target == Some(kind) { self.workspace_focus_target = None; }
                     self.show_toast(format!("{} 启动失败：{e}", kind.label()));
                 }
                 WorkspaceEvent::LaunchFinished(_, Ok(())) => {}
@@ -2064,9 +2158,13 @@ impl App {
                 true
             });
             for kind in timed_out {
+                self.workspace_errors[workspace::AppKind::from_client_kind(kind).index()] = true;
+                if self.workspace_focus_target == Some(kind) { self.workspace_focus_target = None; }
                 self.show_toast(format!("{} 窗口接管超时，请检查客户端状态后重试", kind.label()));
             }
         }
+        self.focus_workspace_target();
+        self.redraw_host();
         if self.workspace_pending.is_empty() { KillTimer(self.host, WORKSPACE_TIMER); }
     }
 
@@ -3321,7 +3419,9 @@ impl App {
                 self.only_unread = false;
                 self.redraw_host();
             }
-            ui::Hit::App(i) => { if let Some(&app) = workspace::SUPPORTED_APPS.get(i) { self.request_workspace(app); } }
+            ui::Hit::App(i) => { if let Some(&app) = workspace::SUPPORTED_APPS.get(i) { self.request_workspace(app, true); } }
+            ui::Hit::Split => self.toggle_workspace_split(),
+            ui::Hit::SplitDivider => {},
             ui::Hit::Add => self.queue_modal(PendingModal::AddDialog),
             ui::Hit::Filter => {
                 self.only_unread = !self.only_unread;
@@ -3462,7 +3562,7 @@ impl App {
     }
 
     fn tab_stops(&self) -> Vec<ui::Hit> {
-        let mut stops = vec![ui::Hit::Fold, ui::Hit::App(0), ui::Hit::App(1), ui::Hit::App(2)];
+        let mut stops = vec![ui::Hit::Fold, ui::Hit::App(0), ui::Hit::App(1), ui::Hit::App(2), ui::Hit::Split];
         let vis = self.visible_indices();
         if !vis.is_empty() {
             let focus_vis = self
@@ -3497,6 +3597,7 @@ impl App {
         let alt = GetKeyState(VK_MENU as i32) < 0;
         if alt {
             match vk {
+                0x53 /* 'S' */ => { self.toggle_workspace_split(); return true; }
                 0x42 /* 'B' */ => {
                     self.toggle_sidebar();
                     return true;
@@ -3709,7 +3810,29 @@ impl App {
                 let code = name.encode_utf16().nth(lp as usize).unwrap_or(0);
                 return Some(code as isize);
             }
+            WM_SETCURSOR if self.split_drag || {
+                let mut pt = POINT::default();
+                GetCursorPos(&mut pt) != 0 && ScreenToClient(w, &mut pt) != 0
+                    && self.current_layout().split_divider.is_some_and(|r| {
+                        let dpi = GetDpiForWindow(w).max(96) as f32;
+                        let (x, y) = (pt.x as f32 * 96.0 / dpi, pt.y as f32 * 96.0 / dpi);
+                        x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3]
+                    })
+            } => {
+                SetCursor(LoadCursorW(null_mut(), IDC_SIZEWE));
+                return Some(1);
+            }
             WM_MOUSEMOVE => {
+                if self.split_drag && GetCapture() == w {
+                    let area = ui::embed_area(self.host, self.settings.collapsed);
+                    let dpi = GetDpiForWindow(w).max(96) as i32;
+                    let ratio = workspace::ratio_from_position(area.left, area.right - area.left, ui::scale(8, dpi), (lp & 0xffff) as i16 as i32);
+                    if ratio != self.settings.workspace.split_percent {
+                        self.settings.workspace.split_percent = ratio;
+                        self.layout();
+                    }
+                    return Some(0);
+                }
                 if self.client_drag.is_some() {
                     self.tick_client_drag();
                     return Some(0);
@@ -3839,6 +3962,11 @@ impl App {
                 self.keyboard_focus = false;
                 self.hover_card.hide();
                 let hit = self.hit_at_lparam(lp);
+                if hit == ui::Hit::SplitDivider {
+                    self.split_drag = true;
+                    SetCapture(w);
+                    return Some(0);
+                }
                 self.pressed = hit;
                 if matches!(hit, ui::Hit::Account(_)) {
                     self.start_anim();
@@ -3859,6 +3987,13 @@ impl App {
                 self.redraw_host();
             }
             WM_LBUTTONUP => {
+                if self.split_drag {
+                    self.split_drag = false;
+                    if GetCapture() == w { ReleaseCapture(); }
+                    self.save();
+                    self.layout();
+                    return Some(0);
+                }
                 if self.client_drag.is_some() {
                     self.finish_client_drag();
                     return Some(0);
@@ -3941,6 +4076,7 @@ impl App {
                 }
             }
             WM_CAPTURECHANGED => {
+                if std::mem::take(&mut self.split_drag) { self.save(); }
                 self.pressed = ui::Hit::None;
                 self.drag_start = None;
                 self.drag_active = None;
@@ -4536,9 +4672,7 @@ unsafe fn run_pending_modal(host: HWND) {
                             APP.with(|cell| {
                                 if let Ok(mut s) = cell.try_borrow_mut() {
                                     if let Some(app) = s.as_mut() {
-                                        app.settings.workspace.split = !app.settings.workspace.split;
-                                        app.save();
-                                        app.layout();
+                                        app.toggle_workspace_split();
                                     }
                                 }
                             });
@@ -4738,7 +4872,7 @@ unsafe fn run_pending_modal(host: HWND) {
                                         Kind::Qq => workspace::AppKind::Qq,
                                         Kind::ChatGpt => workspace::AppKind::ChatGpt,
                                     };
-                                    app.request_workspace(target);
+                                    app.request_workspace(target, true);
                                 }
                             }
                         });
@@ -5490,7 +5624,7 @@ unsafe fn run() {
             if let Ok(mut s) = cell.try_borrow_mut() {
                 if let Some(app) = s.as_mut() {
                     let targets: Vec<_> = app.settings.workspace.startup_apps().collect();
-                    for kind in targets { app.request_workspace(kind); }
+                    for kind in targets { app.request_workspace(kind, false); }
                 }
             }
         });

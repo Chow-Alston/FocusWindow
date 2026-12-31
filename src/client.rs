@@ -1072,9 +1072,9 @@ unsafe fn workspace_window_kind(w: HWND, require_visible: bool) -> Option<Kind> 
     let n = GetClassNameW(w, class.as_mut_ptr(), class.len() as i32).max(0) as usize;
     let class = String::from_utf16_lossy(&class[..n]);
     let title = raw_title(w);
-    if identity(Kind::ChatGpt, w, pid).is_some()
-        && width >= 300 * dpi / 96 && height >= 240 * dpi / 96
-        && title.to_lowercase().contains("chatgpt") {
+    if width >= 300 * dpi / 96 && height >= 240 * dpi / 96
+        && (title.to_lowercase().contains("chatgpt") || class == "Chrome_WidgetWin_1")
+        && identity(Kind::ChatGpt, w, pid).is_some() {
         return Some(Kind::ChatGpt);
     }
     let wx_class = class == "WeChatLoginWndForPC"
@@ -1172,9 +1172,9 @@ pub unsafe fn discover_managed(managed: &[Kind], hidden: &[Kind]) -> Vec<Client>
                 _ => None,
             }
         };
-        let candidate = workspace_window_kind(w, false).filter(|k| {
-            search.managed.contains(k) && (visible || search.hidden.contains(k))
-        });
+        let candidate = if search.managed.is_empty() || (!visible && search.hidden.is_empty()) { None } else {
+            workspace_window_kind(w, false).filter(|k| search.managed.contains(k) && (visible || search.hidden.contains(k)))
+        };
         let kind = normal.or(candidate);
         if let Some(kind) = kind {
             let mut pid = 0;

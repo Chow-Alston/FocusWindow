@@ -20,6 +20,16 @@ impl AppKind {
             Self::ChatGpt => crate::client::Kind::ChatGpt,
         }
     }
+    pub fn from_client_kind(kind: crate::client::Kind) -> Self {
+        match kind {
+            crate::client::Kind::WeChat => Self::WeChat,
+            crate::client::Kind::Qq => Self::Qq,
+            crate::client::Kind::ChatGpt => Self::ChatGpt,
+        }
+    }
+    pub fn index(self) -> usize {
+        match self { Self::WeChat => 0, Self::Qq => 1, Self::ChatGpt => 2 }
+    }
     pub fn label(self) -> &'static str {
         match self {
             Self::WeChat => "微信",
@@ -37,6 +47,7 @@ pub struct WorkspaceSettings {
     pub auto_start_chatgpt: bool,
     pub split: bool,
     pub split_percent: u8,
+    pub split_apps: Option<[AppKind; 2]>,
     pub wechat_path: Option<String>,
     pub qq_path: Option<String>,
     pub clash_verge_path: Option<String>,
@@ -50,6 +61,7 @@ impl Default for WorkspaceSettings {
             auto_start_chatgpt: false,
             split: false,
             split_percent: 50,
+            split_apps: None,
             wechat_path: None,
             qq_path: None,
             clash_verge_path: None,
@@ -78,6 +90,45 @@ impl WorkspaceSettings {
     pub fn startup_apps(&self) -> impl Iterator<Item = AppKind> + '_ {
         SUPPORTED_APPS.into_iter().filter(|app| self.auto_start(*app))
     }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AppState {
+    #[default]
+    Offline,
+    Existing,
+    Starting,
+    WaitingNetwork,
+    Login,
+    Running,
+    Error,
+}
+
+impl AppState {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Offline => "未启动",
+            Self::Existing => "待接入",
+            Self::Starting => "启动中",
+            Self::WaitingNetwork => "等待网络",
+            Self::Login => "等待登录",
+            Self::Running => "已接入",
+            Self::Error => "异常 · 点击重试",
+        }
+    }
+}
+
+/// Clicking an already visible app changes focus, not its position.
+/// A third app replaces the focused pane and preserves the other pane.
+pub fn replace_focused_pane(mut pair: [AppKind; 2], focused: AppKind, target: AppKind) -> [AppKind; 2] {
+    if pair.contains(&target) { return pair; }
+    if let Some(i) = pair.iter().position(|kind| *kind == focused) { pair[i] = target; }
+    pair
+}
+
+pub fn ratio_from_position(left: i32, width: i32, gap: i32, x: i32) -> u8 {
+    let usable = width.saturating_sub(gap.max(0)).max(1);
+    ((i64::from(x.saturating_sub(left)) * 100 / i64::from(usable)).clamp(10, 90)) as u8
 }
 
 /// Native ChatGPT launch must pass both gates, even on manual launch.
@@ -173,6 +224,16 @@ mod tests {
         assert_eq!(launch_decision(AppKind::ChatGpt, true, true, true), AttachExisting);
         assert_eq!(launch_decision(AppKind::WeChat, false, false, false), LaunchNative);
         assert_eq!(launch_decision(AppKind::Qq, true, false, false), AttachExisting);
+    }
+
+    #[test]
+    fn split_focus_keeps_panes_and_third_app_replaces_focused_side() {
+        use AppKind::*;
+        assert_eq!(replace_focused_pane([WeChat, Qq], WeChat, Qq), [WeChat, Qq]);
+        assert_eq!(replace_focused_pane([WeChat, Qq], Qq, ChatGpt), [WeChat, ChatGpt]);
+        assert_eq!(replace_focused_pane([WeChat, Qq], WeChat, ChatGpt), [ChatGpt, Qq]);
+        assert_eq!(ratio_from_position(200, 1208, 8, 800), 50);
+        assert_eq!(ratio_from_position(200, 1208, 8, 0), 10);
     }
 
     #[test]
