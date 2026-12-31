@@ -2245,10 +2245,11 @@ impl App {
                 self.save();
             }
             self.active_id = before
-                .and_then(|h| self.clients.iter().find(|c| c.hwnd == h).map(|c| c.id))
-                .or_else(|| before_id.filter(|id| self.index_of(*id).is_some()))
+                .and_then(|h| self.clients.iter().find(|c| c.hwnd == h && c.embedded.is_some()).map(|c| c.id))
+                .or_else(|| before_id.filter(|id| self.clients.iter().any(|c| c.id == *id && c.embedded.is_some())))
                 .or_else(|| before_kind.and_then(|k| self.clients.iter().find(|c| c.kind == k && c.embedded.is_some()).map(|c| c.id)))
                 .or_else(|| self.clients.iter().find(|c| c.embedded.is_some()).map(|c| c.id))
+                .or_else(|| before_id.filter(|id| self.index_of(*id).is_some()))
                 .or_else(|| self.clients.first().map(|c| c.id));
             self.ensure_active();
             self.tray_flash.refresh_ids();
@@ -3790,6 +3791,9 @@ impl App {
                     9 => ui::Hit::HeroPrimary,
                     10 => ui::Hit::HeroSecondary,
                     11 => ui::Hit::HeroLink,
+                    12 => workspace::SUPPORTED_APPS.get(lp as usize).copied().map(ui::Hit::App).unwrap_or(ui::Hit::None),
+                    13 => ui::Hit::Split,
+                    14 => ui::Hit::SplitDivider,
                     _ => ui::Hit::None,
                 };
                 let l = self.current_layout();

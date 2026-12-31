@@ -9206,3 +9206,109 @@ fn isolated_desktop_disables_glass_and_switches_wechat_qq_cleanly() {
         println!("PASS: isolated desktop disables glass host and cleanly handles WeChat/QQ/collapse/theme transitions");
     });
 }
+
+
+const MOCK_WORKSPACE_LOGIN_COMPLETE: u32 = WM_APP + 26;
+
+unsafe extern "system" fn workspace_login_proc(w: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if msg == MOCK_WORKSPACE_LOGIN_COMPLETE {
+        let dpi = GetDpiForWindow(w).max(96) as i32;
+        ShowWindow(w, SW_HIDE);
+        let main = CreateWindowExW(
+            0, w!("Qt51514QWindowIcon"), w!("微信"), WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+            40, 50, 760 * dpi / 96, 480 * dpi / 96,
+            null_mut(), null_mut(), GetModuleHandleW(null()), null(),
+        );
+        return main as isize;
+    }
+    DefWindowProcW(w, msg, wp, lp)
+}
+
+#[test]
+fn mock_workspace_login() {
+    if std::env::current_exe().unwrap().file_name().unwrap() != "Weixin.exe" {
+        return;
+    }
+    unsafe {
+        SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let inst = GetModuleHandleW(null());
+        let cls = w!("Qt51514QWindowIcon");
+        assert_ne!(RegisterClassW(&WNDCLASSW {
+            lpfnWndProc: Some(workspace_login_proc),
+            hInstance: inst,
+            lpszClassName: cls,
+            ..Default::default()
+        }), 0);
+        let dpi = GetDpiForSystem() as i32;
+        let login = CreateWindowExW(
+            0, cls, w!("微信登录"), WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+            50, 60, 320 * dpi / 96, 440 * dpi / 96,
+            null_mut(), null_mut(), inst, null(),
+        );
+        assert!(!login.is_null());
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+}
+
+#[test]
+fn workspace_login_and_split() {
+    test_desktop("workspace-login-split", |exe, mock, label| unsafe {
+        let qq = exe.with_file_name("QQ.exe");
+        fs::copy(mock, &qq).unwrap();
+        let config = exe.with_extension("json");
+        fs::write(&config, r#"{"auto_attach_authorized":false,"auto_check_update":false,"workspace":{"auto_start_wechat":true,"auto_start_qq":false,"auto_start_chatgpt":false,"split":true}}"#).unwrap();
+        let wx = spawn(mock, "--exact mock_workspace_login", label);
+        let q = spawn(&qq, "--exact mock_qq_single", label);
+        let mut login = null_mut();
+        let mut qq_window = null_mut();
+        wait_for("fixture login and QQ", || {
+            login = FindWindowW(w!("Qt51514QWindowIcon"), w!("微信登录"));
+            qq_window = FindWindowW(w!("Chrome_WidgetWin_1"), w!("QQ"));
+            !login.is_null() && !qq_window.is_null()
+        });
+        let app = spawn(exe, "", label);
+        let host = find(&app, w!("FocusWindow.Host"));
+        wait_for("enabled WeChat captured before login", || {
+            IsWindowVisible(host) != 0 && GetAncestor(login, GA_ROOT) == host && in_host(host, login)
+        });
+        assert_ne!(GetAncestor(qq_window, GA_ROOT), host, "disabled QQ must not auto-attach");
+        for i in 0..3 {
+            assert!(hit_pt(host, 12, i) >= 0, "permanent application entry {i} missing");
+        }
+        let dpi = GetDpiForWindow(host).max(96) as i32;
+        assert_ne!(SetWindowPos(host, null_mut(), 0, 0, 1560 * dpi / 96, 760 * dpi / 96, SWP_NOZORDER | SWP_NOACTIVATE), 0);
+        let qq_entry = hit_pt(host, 12, 1);
+        send(host, WM_LBUTTONDOWN, 1, qq_entry);
+        send(host, WM_LBUTTONUP, 0, qq_entry);
+        let two_panes = |a: HWND, b: HWND| {
+            if GetAncestor(a, GA_ROOT) != host || GetAncestor(b, GA_ROOT) != host
+                || !in_host(host, a) || !in_host(host, b) { return false; }
+            let left = rect(GetParent(a));
+            let right = rect(GetParent(b));
+            left.right <= right.left || right.right <= left.left
+        };
+        wait_for("manual QQ and two disjoint native panes", || two_panes(login, qq_window));
+        let main = send(login, MOCK_WORKSPACE_LOGIN_COMPLETE, 0, 0) as HWND;
+        assert!(!main.is_null(), "fixture main creation failed");
+        wait_for("login replacement captured and split preserved", || two_panes(main, qq_window) && IsWindowVisible(login) == 0);
+        let total_width = || {
+            let a = rect(GetParent(main));
+            let b = rect(GetParent(qq_window));
+            a.right - a.left + b.right - b.left
+        };
+        let width_before = total_width();
+        let fold = hit_pt(host, 0, 0);
+        send(host, WM_LBUTTONDOWN, 1, fold);
+        send(host, WM_LBUTTONUP, 0, fold);
+        wait_for("sidebar collapse resizes both panes", || two_panes(main, qq_window) && total_width() > width_before);
+        drop(app);
+        drop(wx);
+        drop(q);
+        fs::remove_file(config).unwrap();
+        fs::remove_file(qq).unwrap();
+    });
+}

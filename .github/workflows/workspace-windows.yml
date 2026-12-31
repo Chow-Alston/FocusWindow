@@ -29,3 +29,5 @@ jobs:
             target/release/FocusWindow.exe
             target/release/FocusWindow.exe.sha256
           if-no-files-found: error
+      - name: Run isolated native window integration test
+        run: cargo test --locked --test desktop workspace_login_and_split -- --exact --nocapture
