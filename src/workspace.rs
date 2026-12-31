@@ -274,3 +274,25 @@ mod tests {
         assert!(horizontal_split(Area { width: 600, ..area }, 50, 8, 300).is_none());
     }
 }
+
+/// Smaller priority means higher visual weight. QQ prefixes are preferences, not identities.
+pub fn account_priority(kind: AppKind, number: Option<&str>) -> u8 {
+    match kind {
+        AppKind::WeChat => 0,
+        AppKind::Qq if number.is_some_and(|n| n.starts_with("22344")) => 1,
+        AppKind::Qq if number.is_some_and(|n| n.starts_with("36315")) => 2,
+        AppKind::Qq => 3,
+        AppKind::ChatGpt => 4,
+    }
+}
+pub fn weighted_pair(first: (u64,u8), second: (u64,u8)) -> [u64;2] {
+    if first.1 <= second.1 { [first.0,second.0] } else { [second.0,first.0] }
+}
+#[test]
+fn workspace_weighted_pairs_include_two_qq_accounts() {
+    assert!(account_priority(AppKind::WeChat,None) < account_priority(AppKind::Qq,Some("223441234")));
+    assert!(account_priority(AppKind::Qq,Some("223441234")) < account_priority(AppKind::Qq,Some("363151234")));
+    assert_eq!(weighted_pair((1,4),(2,0)),[2,1]);
+    assert_eq!(weighted_pair((1,2),(2,1)),[2,1]);
+    assert_eq!(weighted_pair((1,0),(2,0)),[1,2]);
+}

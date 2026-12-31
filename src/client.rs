@@ -1344,12 +1344,19 @@ pub enum ControlAction {
 }
 
 impl Client {
+    pub fn qq_number(&self) -> Option<&str> {
+        if self.kind != Kind::Qq { return None; }
+        let number = self.account.as_deref()?.strip_prefix("qq:uin:")?;
+        ((5..=12).contains(&number.len()) && number.bytes().all(|b| b.is_ascii_digit())).then_some(number)
+    }
+    pub fn weight(&self) -> u8 {
+        crate::workspace::account_priority(crate::workspace::AppKind::from_client_kind(self.kind), self.qq_number())
+    }
     pub fn name(&self) -> String {
-        if self.note.is_empty() {
-            format!("{} {}", self.kind.label(), self.number)
-        } else {
-            self.note.clone()
+        if self.kind == Kind::Qq {
+            return self.qq_number().unwrap_or("QQ").to_owned();
         }
+        self.kind.label().to_owned()
     }
     pub unsafe fn title_count(&self) -> Option<u32> {
         window_count(self.kind, self.hwnd)
@@ -3235,11 +3242,11 @@ unsafe fn probe_account(
     if kind == Kind::WeChat && target.CurrentProcessId().ok()? != root.CurrentProcessId().ok()? {
         return None;
     }
-    let account = target
+    let mut account = target
         .CurrentName()
         .ok()
         .and_then(|s| parse_account_name(kind, &s.to_string()));
-    if !want_avatar {
+    if !want_avatar && kind != Kind::Qq {
         return Some((account, None, None));
     }
     // QQ 优先定位头像容器内的纯图像子元素，避开外层容器角落的状态图标；微信直接取 ContactHeadView。
@@ -3258,7 +3265,7 @@ unsafe fn probe_account(
     } else {
         target.CurrentBoundingRectangle().ok()
     };
-    let mut avatar = avatar_rect.and_then(|br| capture_avatar_from_rect(hwnd, kind, br, allow_screen));
+    let mut avatar = if want_avatar { avatar_rect.and_then(|br| capture_avatar_from_rect(hwnd, kind, br, allow_screen)) } else { None };
     let mut qq_number = None;
     if kind == Kind::Qq {
         let mut numbers = Vec::<String>::new();
@@ -3277,7 +3284,13 @@ unsafe fn probe_account(
                 }
             }
         }
-        if numbers.len() == 1 { qq_number = numbers.pop(); }
+        if numbers.len() == 1 {
+            qq_number = numbers.pop();
+            account = qq_number.as_ref().map(|n| format!("qq:uin:{n}"));
+        } else {
+            // An avatar nickname is not a stable QQ identity.
+            account = None;
+        }
     }
     if avatar.is_some() && kind == Kind::WeChat
         && (target.CurrentBoundingRectangle().ok() != avatar_rect
@@ -4195,7 +4208,7 @@ pub fn account_worker(host: HWND) -> (SyncSender<UiaRequest>, Receiver<AccountRe
                         probe_account(uia, hwnd_ptr, kind, avatar_at.is_some(), allow_screen)
                     {
                         let reply = AccountResult { id, avatar_at, hwnd, pid, account, avatar };
-                        if let Some(number) = qq_number {
+                        if let Some(number) = qq_number.filter(|_| avatar_at.is_some()) {
                             let tx = out_tx.clone();
                             // Network never blocks the UIA worker or another account's local sampling.
                             std::thread::spawn(move || {

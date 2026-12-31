@@ -273,6 +273,12 @@ struct App {
     workspace_focus_target: Option<Kind>,
     workspace_errors: [bool; 3],
     split_drag: bool,
+    split_pair: Option<[u64; 2]>,
+    split_manual: bool,
+    workspace_empty: bool,
+    rail_progress: f32,
+    swap_progress: f32,
+    swap_motion: Option<(Instant, [u64; 2], [RECT; 2])>,
     workspace_tx: std::sync::mpsc::Sender<WorkspaceEvent>,
     workspace_rx: std::sync::mpsc::Receiver<WorkspaceEvent>,
     clients: Vec<Client>,
@@ -383,6 +389,12 @@ impl App {
             workspace_focus_target: None,
             workspace_errors: [false; 3],
             split_drag: false,
+            split_pair: None,
+            split_manual: false,
+            workspace_empty: false,
+            rail_progress: if settings.collapsed { 0.0 } else { 1.0 },
+            swap_progress: 0.0,
+            swap_motion: None,
             workspace_tx,
             workspace_rx,
             clients: vec![],
@@ -813,7 +825,7 @@ impl App {
     }
 
     fn ensure_active(&mut self) {
-        if self.active_index().is_none() {
+        if !self.workspace_empty && self.active_index().is_none() {
             self.active_id = self.clients.first().map(|c| c.id);
         }
         if self.focused_id.and_then(|id| self.index_of(id)).is_none() {
@@ -905,6 +917,9 @@ impl App {
         if ui::reduced_motion() {
             self.tile_scales.clear();
             self.text_alpha = 1.0;
+            self.rail_progress = if self.settings.collapsed { 0.0 } else { 1.0 };
+            self.swap_progress = if self.split_pair.is_some() && self.settings.workspace.split { 1.0 } else { 0.0 };
+            self.swap_motion = None;
             if self.anim_running {
                 KillTimer(self.host, ANIM_TIMER);
                 self.anim_running = false;
@@ -954,6 +969,21 @@ impl App {
             }
         }
         self.tile_scales = next_scales;
+        let old_rail = self.rail_progress;
+        let target_rail = if self.settings.collapsed { 0.0 } else { 1.0 };
+        let step = (dt / 0.24).min(1.0);
+        self.rail_progress += (target_rail-self.rail_progress)* (1.0-(1.0-step).powi(3));
+        if (self.rail_progress-target_rail).abs() < 0.003 { self.rail_progress = target_rail; } else { active = true; }
+        let target_swap = if self.split_slots(self.workspace_area()).is_some() { 1.0 } else { 0.0 };
+        self.swap_progress += (target_swap-self.swap_progress)*(1.0-(1.0-step).powi(3));
+        if (self.swap_progress-target_swap).abs() < 0.003 { self.swap_progress = target_swap; } else { active = true; }
+        let moving = self.swap_motion.is_some();
+        if self.swap_motion.is_some_and(|(t,_,_)| t.elapsed() >= Duration::from_millis(260)) { self.swap_motion = None; }
+        if self.swap_motion.is_some() { active = true; }
+        if moving || (old_rail-self.rail_progress).abs()>0.0001 {
+            self.position_clients(self.workspace_area(),true);
+            self.invalidate_host();
+        }
         if !self.settings.collapsed && self.text_alpha < 0.995 {
             self.text_alpha = (self.text_alpha + dt / 0.18).min(1.0);
             if self.text_alpha < 0.995 {
@@ -966,7 +996,7 @@ impl App {
             KillTimer(self.host, ANIM_TIMER);
             self.anim_running = false;
         }
-        let area = ui::embed_area(self.host, self.settings.collapsed);
+        let area = self.workspace_area();
         self.sync_render();
         InvalidateRect(
             self.host,
@@ -1067,7 +1097,14 @@ impl App {
             self.scroll_y,
         );
         layout.unify_app_rows(&kinds);
-        let area = ui::embed_area(self.host, self.settings.collapsed);
+        if (self.rail_progress - if self.settings.collapsed { 0.0 } else { 1.0 }).abs() > 0.001 {
+            let mut opposite = ui::compute_layout(r.right,r.bottom,dpi,!self.settings.collapsed,vis.len()+missing,self.only_unread,cur_state,self.scroll_y);
+            opposite.unify_app_rows(&kinds);
+            let t = if self.settings.collapsed { self.rail_progress } else { 1.0-self.rail_progress };
+            layout.blend_geometry(&opposite,t);
+        }
+        layout.configure_swap(self.swap_progress);
+        let area = self.workspace_area();
         if let Some([(_, left), (_, right)]) = self.split_slots(area) {
             let f = 96.0 / dpi as f32;
             layout.split_divider = Some([left.right as f32 * f, left.top as f32 * f,
@@ -1096,15 +1133,27 @@ impl App {
         let vis = self.visible_indices();
         let layout = self.current_layout();
         self.scroll_y = self.scroll_y.clamp(0.0, layout.max_scroll);
-        let visible_items: Vec<ui::ItemView> = vis
-            .iter()
-            .map(|&i| ui::ItemView::from(&self.clients[i]))
-            .collect();
+        let visible_items: Vec<ui::ItemView> = vis.iter().map(|&i| {
+            let c = &self.clients[i];
+            let mut item = ui::ItemView::from(c);
+            if c.kind == Kind::WeChat {
+                let mut peers: Vec<_> = self.clients.iter().filter(|other| other.kind == Kind::WeChat).collect();
+                peers.sort_by_key(|other| other.id);
+                if peers.len() > 1 {
+                    let n = peers.iter().position(|other| other.id == c.id).unwrap_or(0) + 1;
+                    item.name = format!("微信 {n}");
+                }
+            }
+            item
+        }).collect();
         let active_item = self.current().map(ui::ItemView::from);
         let pending_free = self.clients.iter().filter(|c| c.embedded.is_none()).count();
         let view = ui::HostView {
             app_states: workspace::SUPPORTED_APPS.map(|app| self.workspace_state(app)),
             split_enabled: self.settings.workspace.split,
+            shown_pair: self.split_slots(self.workspace_area()).map(|s| s.map(|(i,_)| self.clients[i].id)),
+            rail_progress: self.rail_progress,
+            swap_progress: self.swap_progress,
             dark: self.dark,
             collapsed: self.settings.collapsed,
             only_unread: self.only_unread,
@@ -1151,7 +1200,7 @@ impl App {
         if self.settings.workspace.split {
             InvalidateRect(self.host, null(), 0);
         } else if self.current().is_some_and(|c| c.embedded.is_some()) {
-            let area = ui::embed_area(self.host, self.settings.collapsed);
+            let area = self.workspace_area();
             InvalidateRect(
                 self.host,
                 &RECT {
@@ -1343,52 +1392,60 @@ impl App {
         }
     }
 
-    unsafe fn split_slots(&self, area: RECT) -> Option<[(usize, RECT); 2]> {
-        if !self.settings.workspace.split { return None; }
-        let active = self.active_index()?;
-        let c = self.clients.get(active)?;
-        if c.embedded.is_none() || !c.valid() || c.hidden_by_close() { return None; }
-        let active_app = workspace::AppKind::from_client_kind(c.kind);
-        let preferred = self.settings.workspace.split_apps.filter(|pair| pair[0] != pair[1]);
-        let wanted = preferred.filter(|pair| pair.contains(&active_app))
-            .and_then(|pair| pair.into_iter().find(|app| *app != active_app));
-        let eligible = |(i, other): &(usize, &Client)| {
-            *i != active && other.kind != c.kind && other.embedded.is_some()
-                && other.valid() && !other.hidden_by_close()
-        };
-        let other = wanted.and_then(|app| self.clients.iter().enumerate()
-            .find(|entry| eligible(entry) && entry.1.kind == app.client_kind()).map(|(i, _)| i))
-            .or_else(|| self.clients.iter().enumerate().find(eligible).map(|(i, _)| i))?;
-        let other_app = workspace::AppKind::from_client_kind(self.clients[other].kind);
+    unsafe fn workspace_area(&self) -> RECT {
+        let mut area = ui::embed_area(self.host, self.settings.collapsed);
         let dpi = GetDpiForWindow(self.host).max(96) as i32;
-        let [left, right] = workspace::horizontal_split(
-            workspace::Area { x: area.left, y: area.top,
-                width: area.right - area.left, height: area.bottom - area.top },
-            self.settings.workspace.split_percent, ui::scale(8, dpi), ui::scale(540, dpi)
-        )?;
-        let to_rect = |a: workspace::Area| RECT {
-            left: a.x, top: a.y, right: a.x + a.width, bottom: a.y + a.height
-        };
-        // Preserve the user's app order across focus changes and future restarts.
-        let order = match preferred {
-            Some(pair) if pair == [active_app, other_app] => [active, other],
-            Some(pair) if pair == [other_app, active_app] => [other, active],
-            _ => [active.min(other), active.max(other)],
-        };
-        Some([(order[0], to_rect(left)), (order[1], to_rect(right))])
+        let width = ui::side_width(true) as f32 + (ui::side_width(false)-ui::side_width(true)) as f32 * self.rail_progress;
+        area.left = (width * dpi as f32 / 96.0).round() as i32;
+        area
+    }
+
+    unsafe fn split_slots(&self, area: RECT) -> Option<[(usize, RECT); 2]> {
+        if !self.settings.workspace.split || self.workspace_empty { return None; }
+        let [a,b] = self.split_pair?;
+        let indices = [self.index_of(a)?, self.index_of(b)?];
+        if indices[0] == indices[1] || indices.iter().any(|&i| {
+            let c = &self.clients[i]; c.embedded.is_none() || !c.valid() || c.hidden_by_close()
+        }) { return None; }
+        let dpi = GetDpiForWindow(self.host).max(96) as i32;
+        let [left,right] = workspace::horizontal_split(
+            workspace::Area { x:area.left,y:area.top,width:area.right-area.left,height:area.bottom-area.top },
+            self.settings.workspace.split_percent,ui::scale(8,dpi),ui::scale(540,dpi))?;
+        let rect = |r: workspace::Area| RECT {left:r.x,top:r.y,right:r.x+r.width,bottom:r.y+r.height};
+        Some([(indices[0],rect(left)),(indices[1],rect(right))])
     }
 
     unsafe fn toggle_workspace_split(&mut self) {
         self.settings.workspace.split = !self.settings.workspace.split;
-        if self.settings.workspace.split {
-            let area = ui::embed_area(self.host, self.settings.collapsed);
-            if let Some(slots) = self.split_slots(area) {
-                self.settings.workspace.split_apps = Some(slots.map(|(i, _)| workspace::AppKind::from_client_kind(self.clients[i].kind)));
-            } else {
-                self.show_toast("请打开两个不同应用并适当拉宽窗口");
-            }
-        }
+        self.split_pair = None;
+        self.split_manual = false;
+        self.swap_motion = None;
         self.save();
+        self.start_anim();
+        self.layout();
+    }
+
+    unsafe fn swap_workspace(&mut self) {
+        let Some(slots) = self.split_slots(self.workspace_area()) else { return };
+        if self.swap_motion.is_some() { return; }
+        let ids = slots.map(|(i,_)| self.clients[i].id);
+        self.split_pair = Some([ids[1],ids[0]]);
+        self.split_manual = true;
+        if !ui::reduced_motion() {
+            self.swap_motion = Some((Instant::now(),ids,slots.map(|(_,r)|r)));
+            self.start_anim();
+        }
+        self.layout();
+    }
+
+    unsafe fn hide_workspace_account(&mut self, id: u64) {
+        self.swap_motion = None;
+        let remaining = self.split_pair.take().and_then(|pair| pair.into_iter().find(|other| *other != id));
+        self.split_manual = false;
+        if let Some(i) = self.index_of(id) { self.deactivate_client_to_host(&self.clients[i]); }
+        self.active_id = remaining.filter(|other| self.index_of(*other).is_some());
+        self.workspace_empty = self.active_id.is_none();
+        self.start_anim();
         self.layout();
     }
 
@@ -1398,7 +1455,7 @@ impl App {
             && self.current().is_some_and(|c| c.embedded.is_some());
         let mut outcome = SyncOutcome::default();
         let mut probe_parked = false;
-        let area = ui::embed_area(self.host, self.settings.collapsed);
+        let area = self.workspace_area();
         let active_idx = self.active_index();
         let slots = self.split_slots(area);
         // 先迁回并贴合显示活动窗，再停靠其余窗口，避免短暂暴露主窗 DComp 底色或标脏右侧客户区。
@@ -1500,7 +1557,7 @@ impl App {
             KillTimer(self.host, FIT_TIMER);
             return sync.restored;
         }
-        let area = ui::embed_area(self.host, self.settings.collapsed);
+        let area = self.workspace_area();
         self.position_clients(area, reorder);
         self.invalidate_host();
         sync.restored
@@ -1509,7 +1566,22 @@ impl App {
     unsafe fn position_clients(&mut self, area: RECT, reorder: bool) {
         let visible = self.current().is_some_and(|c| c.embedded.is_some());
         let active_idx = self.active_index();
-        if let Some(slots) = self.split_slots(area) {
+        if let Some(mut slots) = self.split_slots(area) {
+            if let Some((started,ids,old)) = self.swap_motion {
+                let t = (started.elapsed().as_secs_f32()/0.26).clamp(0.0,1.0);
+                let t = t*t*(3.0-2.0*t);
+                let lerp = |a:i32,b:i32| (a as f32+(b-a) as f32*t).round() as i32;
+                for (i,r) in &mut slots {
+                    if let Some(j) = ids.iter().position(|id| *id == self.clients[*i].id) {
+                        let from = old[j];
+                        *r = RECT { left:lerp(from.left,r.left), top:lerp(from.top,r.top), right:lerp(from.right,r.right), bottom:lerp(from.bottom,r.bottom) };
+                    }
+                }
+                // Place lower weight first so the higher weight window is the upper visual layer.
+                slots.sort_by_key(|(i,_)| std::cmp::Reverse(self.clients[*i].weight()));
+                for (i,r) in slots { self.clients[i].place(r,true,visible,false,true); }
+                return;
+            }
             for (i, c) in self.clients.iter().enumerate() {
                 if let Some((_, target)) = slots.iter().find(|(j, _)| *j == i) {
                     c.place(*target, true, visible, self.resizing, reorder);
@@ -1824,21 +1896,23 @@ impl App {
         let target_id = self.clients[i].id;
         let prev_idx = self.active_index();
         let same_account = prev_idx == Some(i);
-        if self.settings.workspace.split && !same_account && self.clients[i].embedded.is_some() {
-            if let Some(old) = prev_idx.filter(|old| self.clients[*old].embedded.is_some()) {
-                let from = workspace::AppKind::from_client_kind(self.clients[old].kind);
-                let to = workspace::AppKind::from_client_kind(self.clients[i].kind);
-                if from != to {
-                    let area = ui::embed_area(self.host, self.settings.collapsed);
-                    let pair = if let Some(slots) = self.split_slots(area) {
-                        let pair = slots.map(|(j, _)| workspace::AppKind::from_client_kind(self.clients[j].kind));
-                        workspace::replace_focused_pane(pair, from, to)
-                    } else { [from, to] };
-                    if self.settings.workspace.split_apps != Some(pair) {
-                        self.settings.workspace.split_apps = Some(pair);
-                        self.save();
+        self.workspace_empty = false;
+        if self.settings.workspace.split && self.clients[i].embedded.is_some() {
+            let pair = self.split_pair.filter(|pair| pair.iter().all(|id| self.index_of(*id).is_some_and(|j| self.clients[j].embedded.is_some())));
+            if !pair.is_some_and(|pair| pair.contains(&target_id)) {
+                let other = pair.and_then(|pair| pair.into_iter().find(|id| Some(*id) != self.active_id))
+                    .or_else(|| prev_idx.filter(|old| *old != i && self.clients[*old].embedded.is_some()).map(|old| self.clients[old].id));
+                if let Some(other_id) = other {
+                    if let Some(j) = self.index_of(other_id) {
+                        self.split_pair = Some(workspace::weighted_pair((other_id,self.clients[j].weight()),(target_id,self.clients[i].weight())));
+                        self.split_manual = false;
+                        if !self.settings.collapsed {
+                            self.settings.collapsed = true;
+                            self.start_anim();
+                        }
+                        self.start_anim();
                     }
-                }
+                } else { self.split_pair = None; }
             }
         }
         let switching = !same_account
@@ -1890,7 +1964,7 @@ impl App {
             }
             self.deferred_work = None;
             let live = IsWindowVisible(self.host) != 0 && IsIconic(self.host) == 0;
-            let area = ui::embed_area(self.host, self.settings.collapsed);
+            let area = self.workspace_area();
             // 先迁回并贴合显示新窗盖住旧窗，再移走旧窗离屏，避免露出 DComp 主窗底色或触发右侧标脏。
             if self.clients[i].embedded.is_some()
                 && self.clients[i].valid()
@@ -1941,7 +2015,7 @@ impl App {
                 self.deferred_work = Some(DeferredWork::Switch { activate });
                 self.sync_render();
                 if IsIconic(self.host) == 0 {
-                    let area = ui::embed_area(self.host, self.settings.collapsed);
+                    let area = self.workspace_area();
                     InvalidateRect(
                         self.host,
                         &RECT {
@@ -1987,6 +2061,14 @@ impl App {
             if c.embedded.is_none() && c.valid() {
                 let id = c.id;
                 self.dock_by_id(id);
+                return;
+            }
+        }
+        if let Some(c) = self.clients.get(i) {
+            let id = c.id;
+            if c.embedded.is_some() && !self.workspace_empty &&
+                (self.active_id == Some(id) || self.split_slots(self.workspace_area()).is_some_and(|s| s.iter().any(|(j,_)| *j == i))) {
+                self.hide_workspace_account(id);
                 return;
             }
         }
@@ -2039,12 +2121,8 @@ impl App {
         }
         self.settings.collapsed = want_collapsed;
         self.hover_card.hide();
-        if !want_collapsed && !ui::reduced_motion() {
-            self.text_alpha = 0.0;
-            self.start_anim();
-        } else {
-            self.text_alpha = 1.0;
-        }
+        if !want_collapsed { self.text_alpha = 0.0; }
+        self.start_anim();
         self.save();
         self.layout_inner(false);
         self.focus_current_client(false);
@@ -2268,6 +2346,7 @@ impl App {
                 .or_else(|| self.clients.iter().find(|c| c.embedded.is_some()).map(|c| c.id))
                 .or_else(|| before_id.filter(|id| self.index_of(*id).is_some()))
                 .or_else(|| self.clients.first().map(|c| c.id));
+            if self.workspace_empty { self.active_id = None; }
             self.ensure_active();
             self.tray_flash.refresh_ids();
             self.refresh_list();
@@ -2298,7 +2377,7 @@ impl App {
         let now = Instant::now();
         for c in &mut self.clients {
             if c.kind == Kind::ChatGpt || c.is_login() { continue; }
-            let need_account = c.account.is_none() && c.account_probes < 8;
+            let need_account = (c.account.is_none() || (c.kind == Kind::Qq && c.qq_number().is_none())) && c.account_probes < 8;
             // 后台账号也要补采，但不能从重叠的桌面位置取图。
             let need_avatar = prepare_avatar_probe(c, now)
                 && IsIconic(c.hwnd) == 0
@@ -2355,6 +2434,13 @@ impl App {
             if let Some(account) = res.account {
                 if self.clients[i].account.as_deref() != Some(account.as_str()) {
                     self.clients[i].account = Some(account);
+                    if self.clients[i].kind == Kind::Qq && self.clients[i].qq_number().is_some() {
+                        let number = self.clients[i].qq_number().unwrap().to_owned();
+                        self.clients[i].note = number;
+                        sort_needed = true;
+                        ui_changed = true;
+                        save_needed = true;
+                    }
                     if let Some(prof) = self.settings.profile_for(&self.clients[i]) {
                         self.clients[i].tone = prof.tone;
                         self.clients[i].badge_mode = prof.resolved_mode();
@@ -2379,8 +2465,18 @@ impl App {
             }
         }
         if sort_needed {
-            self.clients
-                .sort_by_key(|c| (self.settings.rank(c), c.start_time, c.pid, c.hwnd));
+            self.clients.sort_by_key(|c| (self.settings.rank(c),c.start_time,c.pid,c.hwnd));
+            let qq: Vec<_> = self.clients.iter().enumerate().filter(|(_,c)| c.kind == Kind::Qq).map(|(i,_)| i).collect();
+            for x in 0..qq.len() { for y in x+1..qq.len() {
+                if self.clients[qq[x]].weight() > self.clients[qq[y]].weight() { self.clients.swap(qq[x],qq[y]); }
+            } }
+            if !self.split_manual {
+                if let Some([a,b]) = self.split_pair {
+                    if let (Some(i),Some(j)) = (self.index_of(a),self.index_of(b)) {
+                        self.split_pair = Some(workspace::weighted_pair((a,self.clients[i].weight()),(b,self.clients[j].weight())));
+                    }
+                }
+            }
             if let Some(h) = before {
                 if let Some(c) = self.clients.iter().find(|c| c.hwnd == h) {
                     self.active_id = Some(c.id);
@@ -3439,6 +3535,7 @@ impl App {
             }
             ui::Hit::App(i) => { if let Some(&app) = workspace::SUPPORTED_APPS.get(i) { self.request_workspace(app, true); } }
             ui::Hit::Split => self.toggle_workspace_split(),
+            ui::Hit::Swap => self.swap_workspace(),
             ui::Hit::SplitDivider => {},
             ui::Hit::Add => self.queue_modal(PendingModal::AddDialog),
             ui::Hit::Filter => {
@@ -3587,6 +3684,7 @@ impl App {
                 stops.push(ui::Hit::App(i));
             }
         }
+        if self.split_pair.is_some() && self.settings.workspace.split { stops.push(ui::Hit::Swap); }
         stops.push(ui::Hit::Split);
         if !vis.is_empty() {
             let focus_vis = self
@@ -3817,6 +3915,7 @@ impl App {
                     12 if (0..3).contains(&lp) => ui::Hit::App(lp as usize),
                     13 => ui::Hit::Split,
                     14 => ui::Hit::SplitDivider,
+                    15 => ui::Hit::Swap,
                     _ => ui::Hit::None,
                 };
                 let l = self.current_layout();
@@ -3851,7 +3950,7 @@ impl App {
             }
             WM_MOUSEMOVE => {
                 if self.split_drag && GetCapture() == w {
-                    let area = ui::embed_area(self.host, self.settings.collapsed);
+                    let area = self.workspace_area();
                     let dpi = GetDpiForWindow(w).max(96) as i32;
                     let ratio = workspace::ratio_from_position(area.left, area.right - area.left, ui::scale(8, dpi), (lp & 0xffff) as i16 as i32);
                     if ratio != self.settings.workspace.split_percent {

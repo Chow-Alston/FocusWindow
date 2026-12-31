@@ -713,6 +713,7 @@ pub enum Hit {
     Account(usize),
     App(usize),
     Split,
+    Swap,
     SplitDivider,
     NoUnreadReset,
     Add,
@@ -821,6 +822,7 @@ pub struct Layout {
     pub app_rows: [[f32; 4]; 3],
     pub app_occupied: [bool; 3],
     pub split_btn: [f32; 4],
+    pub swap_btn: Option<[f32; 4]>,
     pub split_divider: Option<[f32; 4]>,
     pub account_clip: [f32; 4],
     pub account_rows: Vec<[f32; 4]>,
@@ -903,7 +905,7 @@ pub fn compute_layout(
     let app_top = rail[1] + top_h;
     let app_rows = [[0.0; 4]; 3];
     // All app/account rows share the original scrollable list. Split is a fixed action below it.
-    let split_btn = [rail[0] + 6.0, bot_top - 36.0, rail_w - 12.0, 34.0];
+    let split_btn = bot_btn(bot_top - btn_h - 2.0);
     let account_clip = [rail[0], app_top, rail_w, (split_btn[1] - app_top).max(0.0)];
     let row_h = item_height(collapsed) as f32;
     let row_gap = if h_dip < 620.0 { 4.0 } else { 8.0 };
@@ -978,6 +980,7 @@ pub fn compute_layout(
         app_rows,
         app_occupied: [false; 3],
         split_btn,
+        swap_btn: None,
         split_divider: None,
         account_clip,
         account_rows,
@@ -1001,6 +1004,24 @@ pub fn compute_layout(
 impl Layout {
     /// Existing account indices are preserved for menus, drag, selection, and accessibility.
     /// The first account of each kind occupies that application's permanent slot.
+    pub fn blend_geometry(&mut self, other: &Self, t: f32) {
+        let blend = |a:&mut [f32;4],b:[f32;4]| { for i in 0..4 { a[i]+=(b[i]-a[i])*t; } };
+        self.side_px=(self.side_px as f32+(other.side_px-self.side_px) as f32*t).round() as i32;
+        self.embed.left=self.side_px;
+        self.rail_radius+=(other.rail_radius-self.rail_radius)*t;
+        for (a,b) in [(&mut self.rail,other.rail),(&mut self.fold_btn,other.fold_btn),(&mut self.rail_title,other.rail_title),(&mut self.split_btn,other.split_btn),(&mut self.account_clip,other.account_clip),(&mut self.add_btn,other.add_btn),(&mut self.filter_btn,other.filter_btn),(&mut self.next_btn,other.next_btn),(&mut self.settings_btn,other.settings_btn)] { blend(a,b); }
+        for (a,b) in self.account_rows.iter_mut().zip(&other.account_rows) { blend(a,*b); }
+        for (a,b) in self.app_rows.iter_mut().zip(&other.app_rows) { blend(a,*b); }
+    }
+    pub fn configure_swap(&mut self, progress:f32) {
+        if progress > 0.001 {
+            let mut r=self.split_btn;
+            r[1]-=(r[3]+2.0)*progress;
+            self.swap_btn=Some(r);
+            self.account_clip[3]=(self.account_clip[3]-(r[3]+2.0)*progress).max(0.0);
+            self.max_scroll+=(r[3]+2.0)*progress;
+        }
+    }
     pub fn unify_app_rows(&mut self, kinds: &[Kind]) {
         let rows = std::mem::take(&mut self.account_rows);
         self.account_rows = vec![[0.0; 4]; kinds.len()];
@@ -1020,6 +1041,7 @@ impl Layout {
     }
 
     pub fn hit_test_dip(&self, x: f32, y: f32) -> Hit {
+        if self.swap_btn.is_some_and(|r| contains(r,x,y)) { return Hit::Swap; }
         if self.split_divider.is_some_and(|r| contains(r, x, y)) { return Hit::SplitDivider; }
         if contains(self.split_btn, x, y) { return Hit::Split; }
         if self.show_vacant {
@@ -1086,6 +1108,7 @@ impl Layout {
             Hit::Account(i) => self.account_rows.get(i).copied(),
             Hit::App(i) => self.app_rows.get(i).copied(),
             Hit::Split => Some(self.split_btn),
+            Hit::Swap => self.swap_btn,
             Hit::SplitDivider => self.split_divider,
             Hit::NoUnreadReset => self.no_unread_btn,
             Hit::Add => Some(self.add_btn),
@@ -1433,6 +1456,9 @@ pub(crate) fn color(value: u32) -> D2D1_COLOR_F {
 pub struct HostView {
     pub app_states: [workspace::AppState; 3],
     pub split_enabled: bool,
+    pub shown_pair: Option<[u64;2]>,
+    pub rail_progress: f32,
+    pub swap_progress: f32,
     pub dark: bool,
     pub collapsed: bool,
     pub only_unread: bool,
@@ -2776,7 +2802,7 @@ impl Canvas {
         }
 
         // 右侧承载区（空态或独立/失败态）从 (side_dip, 0) 铺满，左侧带 20 DIP 圆角衔接外框
-        let side_dip = side_width(v.collapsed) as f32;
+        let side_dip = l.side_px as f32 * 96.0 / l.dpi as f32;
         if l.show_vacant {
             let gw = (l.w_dip - side_dip).max(0.0);
             if gw > 0.0 {
@@ -2915,15 +2941,27 @@ impl Canvas {
         if v.split_enabled || v.hover == Hit::Split {
             self.fill(btn, 10.0, p.rail_hover);
         }
-        let icx = if v.collapsed { btn[0] + btn[2] / 2.0 } else { btn[0] + 19.0 };
+        let icx = btn[0] + (btn[2] / 2.0).min(26.0);
         let icy = btn[1] + btn[3] / 2.0;
         let ink = if v.split_enabled { p.indicator } else { p.rail_icon };
         self.stroke([icx - 10.0, icy - 7.0, 20.0, 14.0], 2.0, 1.5, ink);
         self.line(icx, icy - 7.0, icx, icy + 7.0, 1.5, ink);
         if !v.collapsed {
-            self.text_a(if v.split_enabled { "关闭分屏" } else { "左右分屏" }, [btn[0] + 38.0, btn[1], btn[2] - 50.0, btn[3]], F_MENU, ink, ta);
+            self.text_a(if v.split_enabled { "关闭分屏" } else { "左右分屏" }, [btn[0] + 49.0, btn[1], btn[2] - 58.0, btn[3]], F_MENU, ink, ta);
         }
         if v.keyboard_focus && v.focus == Hit::Split { self.stroke(btn, 10.0, 2.0, p.focus); }
+        if let Some(r) = l.swap_btn {
+            let a = v.swap_progress.clamp(0.0,1.0);
+            let x = r[0]+(r[2]/2.0).min(26.0); let y = r[1]+r[3]/2.0;
+            let (rt,cache) = self.active_target();
+            cache.brush.SetColor(&color_a(p.indicator,a));
+            for (x1,y1,x2,y2) in [(-8.0,-4.0,8.0,-4.0),(8.0,-4.0,4.0,-8.0),(8.0,-4.0,4.0,0.0),(8.0,4.0,-8.0,4.0),(-8.0,4.0,-4.0,0.0),(-8.0,4.0,-4.0,8.0)] {
+                let mut p1 = D2D1_ELLIPSE::default().point; p1.X=x+x1; p1.Y=y+y1;
+                let mut p2 = D2D1_ELLIPSE::default().point; p2.X=x+x2; p2.Y=y+y2;
+                rt.DrawLine(p1,p2,&cache.brush,1.6,None);
+            }
+            if !v.collapsed { self.text_a("交换位置",[r[0]+49.0,r[1],(r[2]-58.0).max(0.0),r[3]],F_MENU,p.indicator,a*ta); }
+        }
 
         // 账号滚动区裁剪绘制
         self.active_target().0.PushAxisAlignedClip(
@@ -2946,7 +2984,7 @@ impl Canvas {
             let state = v.app_states[i];
             let hovered = v.hover == hit || v.pressed == hit;
             if hovered { self.fill(row, if v.collapsed { 20.0 } else { 0.0 }, p.rail_hover); }
-            let cx = if v.collapsed { row[0] + row[2] / 2.0 } else { row[0] + 36.0 };
+            let cx = row[0] + 32.0 + 4.0*v.rail_progress;
             let cy = row[1] + row[3] / 2.0;
             self.draw_platform_badge(cx - 20.0, cy - 20.0, 40.0, app.client_kind());
             if !v.collapsed {
@@ -2972,7 +3010,7 @@ impl Canvas {
             if row[1] + row[3] < l.account_clip[1] || row[1] > l.account_clip[1] + l.account_clip[3] {
                 continue;
             }
-            let is_active = v.active_id == Some(item.id);
+            let is_active = v.shown_pair.map_or(v.active_id == Some(item.id), |pair| pair.contains(&item.id)) && item.embedded;
             let is_hover = v.hover == Hit::Account(idx);
             let is_pressed = v.pressed == Hit::Account(idx);
             let is_dragging = v.drag.is_some_and(|(id, _)| id == item.id);
@@ -2998,11 +3036,7 @@ impl Canvas {
                 1.0
             };
             let tile_s = tile_base * scale_k;
-            let tile_cx = if v.collapsed {
-                row[0] + row[2] / 2.0
-            } else {
-                row[0] + 16.0 + tile_base / 2.0
-            };
+            let tile_cx = row[0] + 32.0 + 4.0*v.rail_progress;
             let tile_cy = row[1] + row[3] / 2.0;
             let tile = [tile_cx - tile_s / 2.0, tile_cy - tile_s / 2.0, tile_s, tile_s];
 
@@ -3100,11 +3134,7 @@ impl Canvas {
             if !v.collapsed && v.hover == Hit::Add {
                 self.fill(add_r, 0.0, p.rail_hover);
             }
-            let cx = if v.collapsed {
-                add_r[0] + add_r[2] / 2.0
-            } else {
-                add_r[0] + 16.0 + 20.0
-            };
+            let cx = add_r[0] + 32.0 + 4.0*v.rail_progress;
             let cy = add_r[1] + add_r[3] / 2.0;
             if v.collapsed && v.hover == Hit::Add {
                 self.fill([cx - 20.0, cy - 20.0, 40.0, 40.0], 20.0, p.rail_hover);
@@ -3154,7 +3184,7 @@ impl Canvas {
                 );
             }
             let icon_rgb = if active_on { p.indicator } else { p.rail_icon };
-            let icx = if v.collapsed { btn[0] + btn[2] / 2.0 } else { btn[0] + 26.0 };
+            let icx = btn[0] + (btn[2]/2.0).min(26.0);
             let icy = btn[1] + btn[3] / 2.0;
             match hit {
                 Hit::Filter => self.draw_inbox_icon(icx, icy, icon_rgb, if active_on { 2.2 } else { 1.65 }),
