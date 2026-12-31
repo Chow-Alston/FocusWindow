@@ -437,6 +437,7 @@ fn startup_round_trip() {
 
 unsafe fn installed_path(kind: Kind) -> Option<PathBuf> {
     match kind {
+        Kind::ChatGpt => None,
         Kind::WeChat => ["Weixin", "WeChat"].into_iter().find_map(|name| {
             let key = wide(&format!("Software\\Tencent\\{name}"));
             let dir = string_value(HKEY_CURRENT_USER, key.as_ptr(), w!("InstallPath"))?;
@@ -463,6 +464,7 @@ pub unsafe fn launch(host: HWND, kind: Kind) -> io::Result<()> {
         let filter = wide(match kind {
             Kind::WeChat => "微信主程序\0Weixin.exe;WeChat.exe\0",
             Kind::Qq => "QQ 主程序\0QQ.exe\0",
+            Kind::ChatGpt => "ChatGPT 主程序\0ChatGPT.exe\0",
         });
         let title = wide(&format!("选择{}安装目录中的主程序", kind.label()));
         let mut ofn = OPENFILENAMEW {
@@ -486,6 +488,7 @@ pub unsafe fn launch(host: HWND, kind: Kind) -> io::Result<()> {
         return Err(io::Error::other(match kind {
             Kind::WeChat => "请选择 Weixin.exe 或 WeChat.exe",
             Kind::Qq => "请选择 QQ.exe",
+            Kind::ChatGpt => "请选择官方 ChatGPT 客户端",
         }));
     }
     std::process::Command::new(&path)

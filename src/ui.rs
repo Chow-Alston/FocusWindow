@@ -748,6 +748,7 @@ impl From<&Client> for ItemView {
             match c.kind {
                 Kind::Qq => format!("Q{}", c.number),
                 Kind::WeChat => format!("{:02}", c.number),
+                Kind::ChatGpt => "AI".to_owned(),
             }
         };
         let state = if c.embedded.is_some() {
@@ -2437,6 +2438,11 @@ impl Canvas {
     }
 
     pub(crate) unsafe fn draw_platform_badge(&self, x: f32, y: f32, size: f32, kind: Kind) {
+        if kind == Kind::ChatGpt {
+            self.fill([x, y, size, size], size * 0.3, 0x41464E);
+            self.text("AI", [x, y, size, size], F_TINY_C, 0xFFFFFF);
+            return;
+        }
         if let Some(vec) = &self.vectors {
             let (rt, cache) = self.active_target();
             let mut prev = Default::default();
@@ -2451,6 +2457,7 @@ impl Canvas {
             xf.M32 = prev.M32 + y;
             rt.SetTransform(&xf);
             match kind {
+                Kind::ChatGpt => {},
                 Kind::WeChat => {
                     if let Some(grad) = &cache.gradients {
                         rt.FillGeometry(&vec.wx_green, &grad.wx_green, None);
@@ -2477,6 +2484,7 @@ impl Canvas {
             return;
         }
         match kind {
+            Kind::ChatGpt => {},
             Kind::WeChat => {
                 self.fill([x, y, size, size], size * 0.34, 0x07C160);
                 let s = size / 17.0;

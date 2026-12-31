@@ -893,6 +893,7 @@ unsafe fn tray_pixels(mut rect: RECT, kind: Kind) -> Option<usize> {
             let pixels = std::slice::from_raw_parts(ptr.cast::<u32>(), (w * h) as usize);
             result = Some(match kind {
                 Kind::Qq => qq_ink(pixels, w as usize),
+                Kind::ChatGpt => 0,
                 Kind::WeChat => pixels
                     .iter()
                     .filter(|p| {

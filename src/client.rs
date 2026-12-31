@@ -641,6 +641,7 @@ pub const PANE_INPUT: u32 = WM_APP + 18;
 pub enum Kind {
     WeChat,
     Qq,
+    ChatGpt,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -655,6 +656,7 @@ impl Kind {
         match self {
             Self::WeChat => "微信",
             Self::Qq => "QQ",
+            Self::ChatGpt => "ChatGPT",
         }
     }
 
@@ -664,6 +666,9 @@ impl Kind {
                 n.eq_ignore_ascii_case("Weixin.exe") || n.eq_ignore_ascii_case("WeChat.exe")
             }
             Self::Qq => n.eq_ignore_ascii_case("QQ.exe"),
+            Self::ChatGpt => n.eq_ignore_ascii_case("ChatGPT.exe")
+                && path.components().any(|part| part.as_os_str().to_string_lossy()
+                    .to_ascii_lowercase().starts_with("openai.chatgpt")),
         })
     }
 }
@@ -817,6 +822,7 @@ fn parse_title(kind: Kind, s: &str) -> Option<u32> {
     let bases: &[&str] = match kind {
         Kind::WeChat => &["微信", "wechat", "weixin"],
         Kind::Qq => &["qq"],
+        Kind::ChatGpt => return Some(0),
     };
     for &base in bases {
         let Some(extra) = s.strip_prefix(base).or_else(|| s.strip_suffix(base)) else {
@@ -951,6 +957,7 @@ unsafe fn identity(kind: Kind, w: HWND, pid: u32) -> Option<(String, u64)> {
     let key = match kind {
         Kind::WeChat => format!("{pid}-{ts:016x}"),
         Kind::Qq => format!("qq-{pid}-{ts:016x}-{w:p}"),
+        Kind::ChatGpt => format!("chatgpt-{pid}-{ts:016x}-{w:p}"),
     };
     Some((key, ts))
 }
@@ -1030,6 +1037,60 @@ unsafe fn classify_window(w: HWND) -> Option<WindowMatch> {
     classify_window_raw(w, true)
 }
 
+/// Identify login windows separately from the established main-window rules.
+fn login_title(kind: Kind, title: &str) -> bool {
+    let t = title.to_lowercase().replace(char::is_whitespace, "");
+    match kind {
+        Kind::WeChat => matches!(t.as_str(), "微信登录" | "wechatlogin" | "weixinlogin" | "登录微信"),
+        Kind::Qq => matches!(t.as_str(), "qq登录" | "qqlogin" | "登录qq"),
+        Kind::ChatGpt => false,
+    }
+}
+
+unsafe fn raw_title(w: HWND) -> String {
+    let mut buf = [0u16; 128];
+    let n = read_window_text_nonblocking(w, &mut buf);
+    String::from_utf16_lossy(&buf[..n])
+}
+
+unsafe fn workspace_window_kind(w: HWND) -> Option<Kind> {
+    let style = GetWindowLongW(w, GWL_STYLE) as u32;
+    if IsWindowVisible(w) == 0 || style & WS_CHILD != 0
+        || !GetWindow(w, GW_OWNER).is_null()
+        || GetWindowLongW(w, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW != 0
+    { return None; }
+    let mut pid = 0;
+    GetWindowThreadProcessId(w, &mut pid);
+    let mut r = RECT::default();
+    if GetWindowRect(w, &mut r) == 0 { return None; }
+    let dpi = GetDpiForWindow(w).max(96) as i32;
+    let (width, height) = (r.right - r.left, r.bottom - r.top);
+    if width < 200 * dpi / 96 || height < 160 * dpi / 96 { return None; }
+    let mut class = [0u16; 128];
+    let n = GetClassNameW(w, class.as_mut_ptr(), class.len() as i32).max(0) as usize;
+    let class = String::from_utf16_lossy(&class[..n]);
+    let title = raw_title(w);
+    if identity(Kind::ChatGpt, w, pid).is_some()
+        && width >= 300 * dpi / 96 && height >= 240 * dpi / 96
+        && title.to_lowercase().contains("chatgpt") {
+        return Some(Kind::ChatGpt);
+    }
+    let wx_class = class == "WeChatLoginWndForPC"
+        || (class.starts_with("Qt") && class.ends_with("QWindowIcon"));
+    if wx_class && identity(Kind::WeChat, w, pid).is_some()
+        && (login_title(Kind::WeChat, &title) || class == "WeChatLoginWndForPC"
+            || (width < 540 * dpi / 96 && matches!(title.as_str(), "微信" | "WeChat" | "Weixin"))) {
+        return Some(Kind::WeChat);
+    }
+    if class == "Chrome_WidgetWin_1" && identity(Kind::Qq, w, pid).is_some()
+        && (login_title(Kind::Qq, &title)
+            || (title.eq_ignore_ascii_case("QQ") && style & WS_THICKFRAME == 0
+                && width < 540 * dpi / 96)) {
+        return Some(Kind::Qq);
+    }
+    None
+}
+
 unsafe fn window_kind(w: HWND) -> Option<Kind> {
     match classify_window(w) {
         Some(WindowMatch::Client(kind)) => Some(kind),
@@ -1096,17 +1157,27 @@ pub unsafe fn discover_qq_classic_count(embedded_qq_pids: &[u32]) -> usize {
     count_qq_classic_windows(&obs, embedded_qq_pids)
 }
 
-pub unsafe fn discover() -> Vec<Client> {
+pub unsafe fn discover() -> Vec<Client> { discover_managed(&[]) }
+
+pub unsafe fn discover_managed(managed: &[Kind]) -> Vec<Client> {
+    struct Search<'a> { found: Vec<Client>, managed: &'a [Kind] }
     unsafe extern "system" fn visit(w: HWND, data: LPARAM) -> i32 {
-        if let Some(kind) = window_kind(w) {
+        let search = &mut *(data as *mut Search<'_>);
+        let kind = window_kind(w).or_else(|| {
+            workspace_window_kind(w).filter(|k| search.managed.contains(k))
+        });
+        if let Some(kind) = kind {
             let mut pid = 0;
             GetWindowThreadProcessId(w, &mut pid);
             if let Some((key, start_time)) = identity(kind, w, pid) {
                 // Chrome 类名也用于浏览器等程序，先确认可执行文件再检查标题。
-                if window_count(kind, w).is_none() {
+                if window_count(kind, w).is_none() && !search.managed.contains(&kind) {
                     return 1;
                 }
-                let found = &mut *(data as *mut Vec<Client>);
+                if window_count(kind, w).is_none() && workspace_window_kind(w) != Some(kind) {
+                    return 1;
+                }
+                let found = &mut search.found;
                 found.push(Client {
                     id: next_client_id(),
                     generation: next_generation(),
@@ -1139,9 +1210,9 @@ pub unsafe fn discover() -> Vec<Client> {
         }
         1
     }
-    let mut found = Vec::new();
-    EnumWindows(Some(visit), &mut found as *mut Vec<Client> as _);
-    found
+    let mut search = Search { found: Vec::new(), managed };
+    EnumWindows(Some(visit), &mut search as *mut Search<'_> as _);
+    search.found
 }
 
 unsafe fn set_style(w: HWND, index: i32, value: u32) -> bool {
@@ -1257,6 +1328,9 @@ impl Client {
     pub unsafe fn title_count(&self) -> Option<u32> {
         window_count(self.kind, self.hwnd)
     }
+    pub unsafe fn is_login(&self) -> bool {
+        self.kind != Kind::ChatGpt && (login_title(self.kind, &raw_title(self.hwnd)) || self.title_count().is_none())
+    }
     pub fn unread_count(&self) -> u32 {
         if self.embedded.is_some() {
             self.count.max(self.badge_count)
@@ -1340,13 +1414,14 @@ impl Client {
             && pid == self.pid
             && match &self.embedded {
                 Some(e) => GetParent(self.hwnd) == e.pane,
-                None => window_kind(self.hwnd) == Some(self.kind) && self.title_count().is_some(),
+                None => (window_kind(self.hwnd) == Some(self.kind) && self.title_count().is_some())
+                     || workspace_window_kind(self.hwnd) == Some(self.kind),
             }
     }
     // 已嵌入的 QQ 主窗若被 QQ 切回经典模式（丢失 attach 强制的 WS_MAXIMIZEBOX，或原地收窄到经典窄面板），
     // 需脱离嵌入并按经典模式窗口处理，避免被强行拉回嵌入尺寸或白屏。
     pub unsafe fn classic_mode_while_embedded(&self) -> bool {
-        if self.kind != Kind::Qq {
+        if self.kind != Kind::Qq || self.is_login() {
             return false;
         }
         let Some(e) = &self.embedded else {
@@ -1393,7 +1468,7 @@ impl Client {
         }
         // QQ NT 通常为 PMv1。只在创建本进程的容器时临时切换线程上下文。
         let dpi = GetWindowDpiAwarenessContext(w);
-        let previous = if self.kind == Kind::Qq
+        let previous = if self.kind != Kind::WeChat
             && AreDpiAwarenessContextsEqual(dpi, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE) != 0
             && AreDpiAwarenessContextsEqual(
                 GetWindowDpiAwarenessContext(host),
@@ -1438,6 +1513,7 @@ impl Client {
             match self.kind {
                 Kind::WeChat => PANE_KIND_WECHAT,
                 Kind::Qq => PANE_KIND_QQ,
+                Kind::ChatGpt => 0,
             },
         );
         let orig_parent = GetParent(w);
@@ -1850,6 +1926,7 @@ impl Client {
                         false
                     }
                 }
+                Kind::ChatGpt => false,
                 Kind::WeChat => {
                     has_child(w!("MMUIRenderSubWindowHW"))
                         || (!live && has_child(w!("MMUIRenderSubWindow")))
@@ -2453,7 +2530,7 @@ impl Client {
             // 避免微信 Qt 误以为自身仍在活跃前台而吞掉新消息红点或停止闪烁原生托盘。
             // QQ (Chromium) 带 WS_CHILD 后 IsTopLevelWindow 为 false，避免误发 WA_INACTIVE 干扰其激活态。
             PostMessageW(self.hwnd, WM_NCACTIVATE, 0, 0);
-            if self.kind != Kind::Qq {
+            if self.kind == Kind::WeChat {
                 PostMessageW(self.hwnd, WM_ACTIVATE, WA_INACTIVE as usize, 0);
             }
         }
@@ -2480,7 +2557,7 @@ impl Client {
             return;
         }
         let focused = self.focus_embedded();
-        if self.kind == Kind::Qq {
+        if self.kind != Kind::WeChat {
             // 切忌在 GetFocus() != qq 时发 WM_ACTIVATE(WA_ACTIVE)，否则可能触发 Chromium TSFBridge::client_ 死锁。
             if focused {
                 PostMessageW(self.hwnd, WM_NCACTIVATE, 1, 0);
@@ -2508,6 +2585,7 @@ pub fn parse_account_name(kind: Kind, raw: &str) -> Option<String> {
     let prefix = match kind {
         Kind::WeChat => "wechat:account:",
         Kind::Qq => "qq:account:",
+        Kind::ChatGpt => return None,
     };
     Some(format!("{prefix}{name}"))
 }
@@ -3038,6 +3116,7 @@ unsafe fn probe_account(
             .and_then(|c| el.FindFirst(TreeScope_Descendants, &c).ok())
     };
     let target = match kind {
+        Kind::ChatGpt => return None,
         Kind::WeChat => find_by_class(&root, "mmui::ContactHeadView"),
         Kind::Qq => find_by_class(&root, "avatar user-avatar user-avatar--clip").or_else(|| {
             let card = find_by_class(&root, "user-profile-card topbar-profile")?;
@@ -3937,6 +4016,7 @@ unsafe fn focus_unread_with_retry(
                 focus_wechat_unread(uia, scope, after_current, last_pos, templates, cancel_gen)
             }
             Kind::Qq => focus_qq_unread(uia, scope, after_current, last_pos, cancel_gen),
+            Kind::ChatGpt => return Some(None),
         };
         if let Some(pos) = found {
             return Some(Some(pos));

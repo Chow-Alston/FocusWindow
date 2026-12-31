@@ -2045,6 +2045,7 @@ impl App {
     unsafe fn probe_accounts(&mut self) {
         let now = Instant::now();
         for c in &mut self.clients {
+            if c.kind == Kind::ChatGpt || c.is_login() { continue; }
             let need_account = c.account.is_none() && c.account_probes < 8;
             // 后台账号也要补采，但不能从重叠的桌面位置取图。
             let need_avatar = prepare_avatar_probe(c, now)
@@ -2383,6 +2384,7 @@ impl App {
             }
             c.sync_pending_screen_pos();
             c.hide_qq_tab(&mut self.taskbar_badge, false);
+            if c.kind == Kind::ChatGpt || c.is_login() { continue; }
             if let Some(n) = c.title_count() {
                 if c.set_count(n) {
                     changed = true;
