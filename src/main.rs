@@ -4913,7 +4913,8 @@ unsafe fn run_pending_modal(host: HWND) {
                             return (vec![], 0, false);
                         };
                         app.scan();
-                        let list = app.manage_rows().into_iter().filter(|r| !r.embedded).collect();
+                        let mut list: Vec<_> = app.manage_rows().into_iter().filter(|r| !r.embedded).collect();
+                        list.sort_by_key(|r| r.kind != Kind::ChatGpt);
                         (list, app.qq_classic_count, false)
                     }),
                     dialogs::AddAction::Locate(cid) => APP.with(|cell| {
@@ -4924,7 +4925,8 @@ unsafe fn run_pending_modal(host: HWND) {
                             return (vec![], 0, false);
                         };
                         app.locate_by_id(cid);
-                        let list = app.manage_rows().into_iter().filter(|r| !r.embedded).collect();
+                        let mut list: Vec<_> = app.manage_rows().into_iter().filter(|r| !r.embedded).collect();
+                        list.sort_by_key(|r| r.kind != Kind::ChatGpt);
                         (list, app.qq_classic_count, false)
                     }),
                     dialogs::AddAction::Attach(cid) => APP.with(|cell| {
@@ -4935,7 +4937,8 @@ unsafe fn run_pending_modal(host: HWND) {
                             return (vec![], 0, false);
                         };
                         let ok = app.dock_by_id(cid);
-                        let list = app.manage_rows().into_iter().filter(|r| !r.embedded).collect();
+                        let mut list: Vec<_> = app.manage_rows().into_iter().filter(|r| !r.embedded).collect();
+                        list.sort_by_key(|r| r.kind != Kind::ChatGpt);
                         (list, app.qq_classic_count, ok)
                     }),
                 },

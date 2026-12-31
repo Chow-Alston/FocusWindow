@@ -41,3 +41,5 @@
 - Recognize registered full-trust app executable paths as fallback to package identity; broaden native window discovery and attempt capture of independently opened ChatGPT. Actual app HWND/SetParent behavior still requires Windows validation.
 - WeChat: additional UIA classes and bounded visible own-avatar crop fallback, no guaranteed compatible version; public reports show account-specific UIA tree availability. QQ: HTTPS Tencent CDN 640 request only when own QQ number explicitly appears in avatar UIA metadata; otherwise local capture, not inferred from nickname. No guaranteed HD if number absent or CDN fails.
 - Versioned artifact and EXE; shared FocusWindow.json for versioned executable names.
+
+- 上游公开 issue #43 明确报告 Win10 21H2 + 微信 4.2.1.57 在 FocusWindow v1.4.6 已能读取头像与昵称（https://github.com/Oct1AtJoe/FocusWindow/issues/43）；因此不建议先降级微信。本分支仅使用 MIT v1.3.0 基线独立实现补采，不复制后来专有实现。

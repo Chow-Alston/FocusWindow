@@ -5197,3 +5197,10 @@ mod edge_tests {
         }
     }
 }
+
+#[test]
+fn workspace_only_explicit_qq_number_for_hd_avatar() {
+    assert_eq!(explicit_qq_number("QQ号：123456789"), Some("123456789"));
+    assert_eq!(explicit_qq_number("123456789的头像"), None);
+    assert_eq!(explicit_qq_number("昵称123456789"), None);
+}

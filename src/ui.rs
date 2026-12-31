@@ -475,13 +475,14 @@ pub(crate) unsafe fn decode_png_premul(png: &[u8]) -> Option<(u32, u32, Vec<u8>)
     // 释放 COM IStream (vtable slot 2 = Release)
     let vtbl = *(stream as *const *const usize);
     let release: unsafe extern "system" fn(*mut std::ffi::c_void) -> u32 = std::mem::transmute(*vtbl.add(2));
-    release(stream);
     if st != 0 || img.is_null() {
+        release(stream);
         return None;
     }
     let (mut sw, mut sh) = (0u32, 0u32);
     if (api.get_w)(img, &mut sw) != 0 || (api.get_h)(img, &mut sh) != 0 || sw == 0 || sh == 0 || sw > 2048 || sh > 2048 {
         (api.dispose)(img);
+        release(stream);
         return None;
     }
     let mut data = BitmapData {
@@ -495,6 +496,7 @@ pub(crate) unsafe fn decode_png_premul(png: &[u8]) -> Option<(u32, u32, Vec<u8>)
     let rect = RectI { x: 0, y: 0, w: sw as i32, h: sh as i32 };
     if (api.lock_bits)(img, &rect, 1, 0x0026_200A, &mut data) != 0 || data.scan0.is_null() {
         (api.dispose)(img);
+        release(stream);
         return None;
     }
     let mut out = vec![0u8; (sw * sh * 4) as usize];
@@ -516,6 +518,7 @@ pub(crate) unsafe fn decode_png_premul(png: &[u8]) -> Option<(u32, u32, Vec<u8>)
     }
     (api.unlock_bits)(img, &mut data);
     (api.dispose)(img);
+    release(stream);
     Some((sw, sh, out))
 }
 

@@ -14,7 +14,14 @@ jobs:
       - name: Check Rust source
         run: cargo check --locked --all-targets
       - name: Run non-interactive unit tests
-        run: cargo test --locked --bin FocusWindow workspace::tests
+        run: |
+          cargo test --locked --bin FocusWindow workspace::tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked --bin FocusWindow workspace_account_order_is_not_grouped_by_platform
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked --bin FocusWindow workspace_only_explicit_qq_number_for_hd_avatar
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked --bin FocusWindow add_dialog_layout_and_hit_coordinates
       - name: Build release executable
         run: cargo build --locked --release --bin FocusWindow
       - name: Hash
