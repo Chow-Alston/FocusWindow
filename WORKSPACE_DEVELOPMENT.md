@@ -35,3 +35,9 @@
 - 三应用入口与原有账号列表合并成同一套原版 40 DIP 头像行。每个应用的首个真实账号替换占位图标；额外微信/QQ账号保留原有独立行、备注、头像及未读角标。ChatGPT 一直使用品牌结形矢量图标（Simple Icons v11.15.0，CC0 图标集合，品牌商标归原所有者）。
 - 分屏按钮移至固定操作区，添加更多账号保留；只看未读仍保留每种应用的入口。原版滚动、账号点击/右键及拖动索引继续使用同一账号索引。
 - 修正上一提交 PowerShell 字符串被错误展开造成的编译错误。新构建与真实客户端表现仍需验证。
+
+## v1.4.0-preview.1
+- Transparent theme-colored ChatGPT vector; actual account order retained; missing app placeholders appended. ChatGPT added to launch dialog and stable order key.
+- Recognize registered full-trust app executable paths as fallback to package identity; broaden native window discovery and attempt capture of independently opened ChatGPT. Actual app HWND/SetParent behavior still requires Windows validation.
+- WeChat: additional UIA classes and bounded visible own-avatar crop fallback, no guaranteed compatible version; public reports show account-specific UIA tree availability. QQ: HTTPS Tencent CDN 640 request only when own QQ number explicitly appears in avatar UIA metadata; otherwise local capture, not inferred from nickname. No guaranteed HD if number absent or CDN fails.
+- Versioned artifact and EXE; shared FocusWindow.json for versioned executable names.

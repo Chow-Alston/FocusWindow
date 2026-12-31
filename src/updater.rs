@@ -720,6 +720,17 @@ unsafe fn query_header_string(req: *mut c_void, level: u32) -> Option<String> {
     (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
+pub fn qq_avatar_bytes(number: &str) -> Option<Vec<u8>> {
+    if !(5..=12).contains(&number.len()) || !number.bytes().all(|b| b.is_ascii_digit()) { return None; }
+    let url = format!("https://q1.qlogo.cn/g?b=qq&nk={number}&s=640");
+    unsafe {
+        let (_, _, req, status) = open_winhttp_request(&url, "", 3000, false).ok()?;
+        if status != 200 { return None; }
+        let data = read_winhttp_body(req.0).ok()?;
+        if data.starts_with(&[0xff,0xd8,0xff]) || data.starts_with(b"\x89PNG\r\n\x1a\n") { Some(data) } else { None }
+    }
+}
+
 unsafe fn read_winhttp_body(req: *mut c_void) -> Result<Vec<u8>, UpdateError> {
     let mut body = Vec::new();
     let mut buf = [0u8; 8192];

@@ -953,8 +953,10 @@ unsafe fn identity(kind: Kind, w: HWND, pid: u32) -> Option<(String, u64)> {
         use windows_sys::Win32::Storage::Packaging::Appx::GetPackageFamilyName;
         let mut family = [0u16; 256];
         let mut family_len = family.len() as u32;
-        GetPackageFamilyName(process, &mut family_len, family.as_mut_ptr()) == 0
-            && crate::workspace::chatgpt_family_priority(&String::from_utf16_lossy(&family[..family_len.saturating_sub(1) as usize])).is_some()
+        let registered = GetPackageFamilyName(process, &mut family_len, family.as_mut_ptr()) == 0
+            && family_len > 0 && family_len <= family.len() as u32
+            && crate::workspace::chatgpt_family_priority(&String::from_utf16_lossy(&family[..family_len.saturating_sub(1) as usize])).is_some();
+        registered || desktop::is_registered_chatgpt_image(&PathBuf::from(OsString::from_wide(&path[..len as usize])))
     } else { kind != Kind::ChatGpt };
     CloseHandle(process);
     if !ok || !package_ok || !kind.matches_path(&PathBuf::from(OsString::from_wide(&path[..len as usize]))) {
@@ -1063,26 +1065,29 @@ unsafe fn raw_title(w: HWND) -> String {
 
 unsafe fn workspace_window_kind(w: HWND, require_visible: bool) -> Option<Kind> {
     let style = GetWindowLongW(w, GWL_STYLE) as u32;
-    if (require_visible && IsWindowVisible(w) == 0) || style & WS_CHILD != 0
-        || !GetWindow(w, GW_OWNER).is_null()
-        || GetWindowLongW(w, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW != 0
-    { return None; }
+    if (require_visible && IsWindowVisible(w) == 0) || style & WS_CHILD != 0 { return None; }
+    let owned = !GetWindow(w, GW_OWNER).is_null();
+    let exstyle = GetWindowLongW(w, GWL_EXSTYLE) as u32;
     let mut pid = 0;
     GetWindowThreadProcessId(w, &mut pid);
     let mut r = RECT::default();
     if GetWindowRect(w, &mut r) == 0 { return None; }
     let dpi = GetDpiForWindow(w).max(96) as i32;
     let (width, height) = (r.right - r.left, r.bottom - r.top);
-    if width < 200 * dpi / 96 || height < 160 * dpi / 96 { return None; }
+    if IsIconic(w) == 0 && (width < 200 * dpi / 96 || height < 160 * dpi / 96) { return None; }
     let mut class = [0u16; 128];
     let n = GetClassNameW(w, class.as_mut_ptr(), class.len() as i32).max(0) as usize;
     let class = String::from_utf16_lossy(&class[..n]);
     let title = raw_title(w);
-    if width >= 300 * dpi / 96 && height >= 240 * dpi / 96
-        && (title.to_lowercase().contains("chatgpt") || class == "Chrome_WidgetWin_1")
+    if ((width >= 280 * dpi / 96 && height >= 200 * dpi / 96) || IsIconic(w) != 0)
+        && (title.to_lowercase().contains("chatgpt") || title.eq_ignore_ascii_case("Codex")
+            || (class.starts_with("Chrome_WidgetWin_") && !title.trim().is_empty()))
+        && (!owned || exstyle & WS_EX_APPWINDOW != 0)
+        && exstyle & WS_EX_TOOLWINDOW == 0
         && identity(Kind::ChatGpt, w, pid).is_some() {
         return Some(Kind::ChatGpt);
     }
+    if owned || exstyle & WS_EX_TOOLWINDOW != 0 { return None; }
     let wx_class = class == "WeChatLoginWndForPC"
         || (class.starts_with("Qt") && class.ends_with("QWindowIcon"));
     if wx_class && identity(Kind::WeChat, w, pid).is_some()
@@ -1207,7 +1212,7 @@ pub unsafe fn discover_managed(managed: &[Kind], hidden: &[Kind]) -> Vec<Client>
                     pid,
                     start_time,
                     key,
-                    account: None,
+                    account: (kind == Kind::ChatGpt).then(|| "chatgpt:account:desktop".to_owned()),
                     account_probes: 0,
                     number: 0,
                     note: String::new(),
@@ -1501,11 +1506,8 @@ impl Client {
         // QQ NT 通常为 PMv1。只在创建本进程的容器时临时切换线程上下文。
         let dpi = GetWindowDpiAwarenessContext(w);
         let previous = if self.kind != Kind::WeChat
-            && AreDpiAwarenessContextsEqual(dpi, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE) != 0
-            && AreDpiAwarenessContextsEqual(
-                GetWindowDpiAwarenessContext(host),
-                DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
-            ) != 0
+            && !dpi.is_null()
+            && AreDpiAwarenessContextsEqual(dpi, GetWindowDpiAwarenessContext(host)) == 0
         {
             SetThreadDpiAwarenessContext(dpi)
         } else {
@@ -1568,7 +1570,7 @@ impl Client {
             style,
             exstyle,
             last_screen_pos: Cell::new(None),
-            post_attach_sync: Cell::new(if self.kind == Kind::Qq {
+            post_attach_sync: Cell::new(if self.kind != Kind::WeChat {
                 PostAttachSync::Pending
             } else {
                 PostAttachSync::None
@@ -2313,6 +2315,9 @@ impl Client {
             return Some(ControlAction::Maximize);
         }
         if GetWindowLongW(self.hwnd, GWL_STYLE) as u32 & WS_VISIBLE == 0 {
+            if self.kind == Kind::ChatGpt && GetTickCount64().saturating_sub(e.attached_at) < 5000 {
+                return None;
+            }
             return Some(ControlAction::Close);
         }
         // 用户按住鼠标左键拖动微信边缘时不抢尺寸，松手后再自动贴合容器。
@@ -2956,7 +2961,7 @@ unsafe fn capture_avatar_from_rect(
     use windows_sys::Win32::Storage::Xps::{PrintWindow, PW_CLIENTONLY};
     let sw = br.right - br.left;
     let sh = br.bottom - br.top;
-    if !(16..=128).contains(&sw) || !(16..=128).contains(&sh) {
+    if !(16..=256).contains(&sw) || !(16..=256).contains(&sh) {
         return None;
     }
     if sw.max(sh) * 10 > sw.min(sh) * 16 {
@@ -3126,6 +3131,50 @@ unsafe fn capture_avatar_from_rect(
         .or_else(|| capture(hwnd, 0, 0, PW_CLIENTONLY))
 }
 
+// Visible main-window fallback: only the own avatar tile, no chat area.
+unsafe fn wechat_visible_avatar(hwnd: HWND, allow_screen: bool) -> Option<Avatar> {
+    if !allow_screen || IsWindowVisible(hwnd) == 0 { return None; }
+    let mut pid = 0;
+    GetWindowThreadProcessId(hwnd, &mut pid);
+    if identity(Kind::WeChat, hwnd, pid).is_none() { return None; }
+    let title = raw_title(hwnd);
+    if !matches!(title.as_str(), "微信" | "WeChat" | "Weixin") && window_count(Kind::WeChat, hwnd).is_none() { return None; }
+    let mut cr = RECT::default();
+    if GetClientRect(hwnd, &mut cr) == 0 { return None; }
+    let dpi = GetDpiForWindow(hwnd).max(96) as i32;
+    if cr.right < ui::scale(540, dpi) || cr.bottom < ui::scale(350, dpi) { return None; }
+    let mut pt = POINT { x: ui::scale(12, dpi), y: ui::scale(42, dpi) };
+    if ClientToScreen(hwnd, &mut pt) == 0 { return None; }
+    let side = ui::scale(36, dpi);
+    for (x, y) in [(pt.x,pt.y),(pt.x+side-1,pt.y),(pt.x,pt.y+side-1),(pt.x+side-1,pt.y+side-1)] {
+        let hit = WindowFromPoint(POINT { x, y });
+        if hit != hwnd && (hit.is_null() || IsChild(hwnd, hit) == 0) { return None; }
+    }
+    capture_avatar_from_rect(hwnd, Kind::WeChat,
+        windows::Win32::Foundation::RECT { left: pt.x, top: pt.y, right: pt.x+side, bottom: pt.y+side }, true)
+}
+fn explicit_qq_number(value: &str) -> Option<&str> {
+    for label in ["QQ号：", "QQ号:", "QQ号码：", "QQ号码:", "QQ number:"] {
+        if let Some((_, rest)) = value.split_once(label) {
+            let n = rest.trim().split(|c: char| !c.is_ascii_digit()).next()?;
+            if (5..=12).contains(&n.len()) { return Some(n); }
+        }
+    }
+    None
+}
+unsafe fn qq_hd_avatar(number: &str) -> Option<Avatar> {
+    let bytes = updater::qq_avatar_bytes(number)?;
+    let (w, h, raw) = ui::decode_png_premul(&bytes)?;
+    if w.min(h) < 128 || w.max(h) > 1024 { return None; }
+    let side = w.min(h) as usize;
+    let (ox, oy) = ((w as usize-side)/2, (h as usize-side)/2);
+    let mut pixels = Vec::with_capacity(side*side*4);
+    for y in oy..oy+side {
+        let at = (y*w as usize+ox)*4;
+        pixels.extend_from_slice(&raw[at..at+side*4]);
+    }
+    Some(Avatar { side, pixels })
+}
 // 仅通过 Windows 标准 UIA 读取窗口左上角头像按钮的公开 Name 与头像小区域，绝不读进程内存或聊天内容。
 unsafe fn probe_account(
     uia: &windows::Win32::UI::Accessibility::IUIAutomation,
@@ -3139,9 +3188,10 @@ unsafe fn probe_account(
         TreeScope_Descendants, UIA_ButtonControlTypeId, UIA_ClassNamePropertyId,
         UIA_ControlTypePropertyId, UIA_ImageControlTypeId,
     };
-    let root = uia
-        .ElementFromHandle(windows::Win32::Foundation::HWND(hwnd))
-        .ok()?;
+    let fallback = || if kind == Kind::WeChat && want_avatar {
+        wechat_visible_avatar(hwnd, allow_screen).map(|a| (None, Some(a)))
+    } else { None };
+    let Ok(root) = uia.ElementFromHandle(windows::Win32::Foundation::HWND(hwnd)) else { return fallback(); };
     let find_by_class = |el: &windows::Win32::UI::Accessibility::IUIAutomationElement,
                          class_name: &str| {
         let mut val = variant_bstr(class_name);
@@ -3152,7 +3202,8 @@ unsafe fn probe_account(
     };
     let target = match kind {
         Kind::ChatGpt => return None,
-        Kind::WeChat => find_by_class(&root, "mmui::ContactHeadView"),
+        Kind::WeChat => ["mmui::ContactHeadView", "mmui::AvatarView", "mmui::HeadView"]
+            .into_iter().find_map(|name| find_by_class(&root, name)),
         Kind::Qq => find_by_class(&root, "avatar user-avatar user-avatar--clip").or_else(|| {
             let card = find_by_class(&root, "user-profile-card topbar-profile")?;
             let val = variant_i4(UIA_ButtonControlTypeId.0);
@@ -3161,7 +3212,8 @@ unsafe fn probe_account(
                 .ok()?;
             card.FindFirst(TreeScope_Descendants, &cond).ok()
         }),
-    }?;
+    };
+    let Some(target) = target else { return fallback(); };
     if kind == Kind::WeChat && target.CurrentProcessId().ok()? != root.CurrentProcessId().ok()? {
         return None;
     }
@@ -3188,16 +3240,24 @@ unsafe fn probe_account(
     } else {
         target.CurrentBoundingRectangle().ok()
     };
-    let avatar = avatar_rect.and_then(|br| capture_avatar_from_rect(hwnd, kind, br, allow_screen));
+    let mut avatar = avatar_rect.and_then(|br| capture_avatar_from_rect(hwnd, kind, br, allow_screen));
+    if kind == Kind::Qq {
+        let help = target.CurrentHelpText().ok().map(|v| v.to_string()).unwrap_or_default();
+        let name = target.CurrentName().ok().map(|v| v.to_string()).unwrap_or_default();
+        if let Some(n) = explicit_qq_number(&help).or_else(|| explicit_qq_number(&name)) {
+            if let Some(hd) = qq_hd_avatar(n) { avatar = Some(hd); }
+        }
+    }
     if avatar.is_some() && kind == Kind::WeChat
         && (target.CurrentBoundingRectangle().ok() != avatar_rect
             || parse_account_name(kind, &target.CurrentName().ok()?.to_string()) != account)
     {
         return None;
     }
-    if account.is_none() && avatar.is_none() {
-        return None;
+    if avatar.is_none() && kind == Kind::WeChat && want_avatar {
+        avatar = wechat_visible_avatar(hwnd, allow_screen);
     }
+    if account.is_none() && avatar.is_none() { return None; }
     Some((account, avatar))
 }
 

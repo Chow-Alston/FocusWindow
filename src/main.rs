@@ -2058,7 +2058,7 @@ impl App {
             return if c.is_login() || (c.login_candidate && c.account.is_none()) { Login } else { Running };
         }
         if self.workspace_pending.iter().any(|(k, _)| *k == kind) { return Starting; }
-        if self.workspace_errors[app.index()] { return Error; }
+        if self.workspace_errors[app.index()] || self.clients.iter().any(|c| c.kind == kind && c.failed.is_some()) { return Error; }
         if self.clients.iter().any(|c| c.kind == kind && c.valid()) { return Existing; }
         Offline
     }
@@ -2220,7 +2220,9 @@ impl App {
             let exact_reattach = reattach
                 .iter()
                 .any(|t| t.matches(c.hwnd as usize, c.pid, c.start_time));
-            if exact_reattach || (startup_auto_attach && c.kind != Kind::ChatGpt) || self.workspace_managed.contains(&c.kind) {
+            if exact_reattach || (startup_auto_attach && c.kind != Kind::ChatGpt)
+                || self.workspace_managed.contains(&c.kind)
+                || (c.kind == Kind::ChatGpt && !self.modal_open && !self.workspace_network_pending) {
                 let _ = c.attach(self.host);
             }
             // A login window may disappear or hide when the client creates its actual main HWND.
@@ -4524,7 +4526,7 @@ impl App {
                 }
             }
             _ if m == self.shell && m != 0 && wp as u32 == HSHELL_WINDOWCREATED => {
-                if !self.workspace_managed.is_empty() { self.scan(); }
+                self.scan();
                 if let Some(c) = self.clients.iter().find(|c| c.hwnd == lp as HWND) {
                     c.hide_qq_tab(&mut self.taskbar_badge, true);
                 }
@@ -5427,7 +5429,7 @@ unsafe extern "system" fn client_win_event(
     if matches!(event, EVENT_OBJECT_CREATE | EVENT_OBJECT_SHOW) && root == w && object == OBJID_WINDOW && child == 0 {
         APP.with(|cell| {
             if let Ok(s) = cell.try_borrow() {
-                if let Some(app) = s.as_ref().filter(|a| !a.workspace_managed.is_empty()) {
+                if let Some(app) = s.as_ref() {
                     PostMessageW(app.host, WM_TIMER, SCAN_TIMER, 0);
                 }
             }
@@ -5764,6 +5766,7 @@ fn schedule_manual_avatar_refresh(c: &mut Client, now: Instant) {
 }
 
 fn main() {
+    std::thread::spawn(desktop::refresh_chatgpt_roots);
     unsafe {
         run();
     }

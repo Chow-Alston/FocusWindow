@@ -1447,12 +1447,9 @@ fn add_hit_raw(candidates_len: usize, qq_classic_count: usize, dx: f32, dy: f32)
         return 1;
     }
     if (92.0..=196.0).contains(&dy) {
-        if (24.0..=194.0).contains(&dx) {
-            return 2;
-        }
-        if (206.0..=376.0).contains(&dx) {
-            return 3;
-        }
+        if (24.0..=134.0).contains(&dx) { return 2; }
+        if (145.0..=255.0).contains(&dx) { return 3; }
+        if (266.0..=376.0).contains(&dx) { return 6; }
     }
     let list_y = add_list_y(qq_classic_count);
     for i in 0..candidates_len.min(3) {
@@ -1503,11 +1500,11 @@ unsafe fn paint_add(w: HWND, dc: HDC, st: &mut AddState<'_>) {
     st.canvas.text("×", [352.0, 17.0, 32.0, 32.0], F_BTN, p.minor);
     st.canvas.text("启动应用，或从下方选择已发现的独立窗口接入。", [24.0, 56.0, cw - 48.0, 22.0], F_SUB, p.minor);
 
-    for (hit, x, kind) in [(2, 24.0, Kind::WeChat), (3, 206.0, Kind::Qq)] {
-        let box_ = [x, 92.0, 170.0, 104.0];
+    for (hit, x, kind) in [(2, 24.0, Kind::WeChat), (3, 145.0, Kind::Qq), (6, 266.0, Kind::ChatGpt)] {
+        let box_ = [x, 92.0, 110.0, 104.0];
         st.canvas.fill(box_, 16.0, if st.hover == hit { p.hover } else { p.muted });
-        st.canvas.draw_platform_badge(x + 67.0, 112.0, 36.0, kind);
-        st.canvas.text(kind.label(), [x, 156.0, 170.0, 24.0], F_BTN, p.ink);
+        st.canvas.draw_platform_badge(x + 37.0, 112.0, 36.0, kind);
+        st.canvas.text(kind.label(), [x, 156.0, 110.0, 24.0], F_BTN, p.ink);
     }
 
     // 双层互斥提示：无经典模式时展示轻量常驻行，检出经典模式时同位展开为黄色引导横幅。
@@ -1644,9 +1641,10 @@ unsafe extern "system" fn add_proc(w: HWND, m: u32, wp: usize, lp: isize) -> isi
                         InvalidateRect(w, null(), 0);
                     }
                 }
-                3 => {
+                3 | 6 => {
+                    let kind = if hit == 6 { Kind::ChatGpt } else { Kind::Qq };
                     let (rows, qq_classic_count, close) =
-                        (st.on_action)(AddAction::Launch(Kind::Qq));
+                        (st.on_action)(AddAction::Launch(kind));
                     st.candidates = rows;
                     st.qq_classic_count = qq_classic_count;
                     if close {
@@ -2022,7 +2020,8 @@ mod tests {
         // 公共上部按钮
         assert_eq!(add_hit_raw(0, 0, 368.0, 34.0), 1);
         assert_eq!(add_hit_raw(0, 0, 100.0, 140.0), 2);
-        assert_eq!(add_hit_raw(0, 0, 290.0, 140.0), 3);
+        assert_eq!(add_hit_raw(0, 0, 200.0, 140.0), 3);
+        assert_eq!(add_hit_raw(0, 0, 320.0, 140.0), 6);
 
         // qq_classic_count == 0：候选列表与底栏命中
         let y0 = add_list_y(0);

@@ -463,7 +463,7 @@ unsafe fn gdiplus_api() -> Option<&'static GdiplusApi> {
     .as_ref()
 }
 
-unsafe fn decode_png_premul(png: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+pub(crate) unsafe fn decode_png_premul(png: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
     let api = gdiplus_api()?;
     let mem_stream = api.mem_stream?;
     let stream = mem_stream(png.as_ptr(), png.len() as u32);
@@ -480,7 +480,7 @@ unsafe fn decode_png_premul(png: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
         return None;
     }
     let (mut sw, mut sh) = (0u32, 0u32);
-    if (api.get_w)(img, &mut sw) != 0 || (api.get_h)(img, &mut sh) != 0 || sw == 0 || sh == 0 {
+    if (api.get_w)(img, &mut sw) != 0 || (api.get_h)(img, &mut sh) != 0 || sw == 0 || sh == 0 || sw > 2048 || sh > 2048 {
         (api.dispose)(img);
         return None;
     }
@@ -1001,19 +1001,17 @@ impl Layout {
     pub fn unify_app_rows(&mut self, kinds: &[Kind]) {
         let rows = std::mem::take(&mut self.account_rows);
         self.account_rows = vec![[0.0; 4]; kinds.len()];
-        let mut used = vec![false; kinds.len()];
-        let mut at = 0;
-        for (i, app) in workspace::SUPPORTED_APPS.into_iter().enumerate() {
-            self.app_rows[i] = rows[at];
-            if let Some(j) = kinds.iter().position(|k| *k == app.client_kind()) {
+        for (j, kind) in kinds.iter().enumerate() {
+            self.account_rows[j] = rows[j];
+            let i = workspace::AppKind::from_client_kind(*kind).index();
+            if !self.app_occupied[i] {
+                self.app_rows[i] = rows[j];
                 self.app_occupied[i] = true;
-                self.account_rows[j] = rows[at];
-                used[j] = true;
             }
-            at += 1;
         }
-        for (i, used) in used.into_iter().enumerate() {
-            if !used { self.account_rows[i] = rows[at]; at += 1; }
+        let mut at = kinds.len();
+        for i in 0..3 {
+            if !self.app_occupied[i] { self.app_rows[i] = rows[at]; at += 1; }
         }
         debug_assert_eq!(at, rows.len());
     }
@@ -1984,6 +1982,7 @@ pub struct Canvas {
     fonts: Vec<IDWriteTextFormat>,
     vectors: Option<PlatformVectors>,
     current_dpi: std::cell::Cell<u32>,
+    icon_ink: std::cell::Cell<u32>,
 }
 
 impl Canvas {
@@ -2137,6 +2136,7 @@ impl Canvas {
             fonts,
             vectors,
             current_dpi: std::cell::Cell::new(96),
+            icon_ink: std::cell::Cell::new(0x202020),
         })
     }
 
@@ -2297,6 +2297,8 @@ impl Canvas {
     }
 
     pub(crate) unsafe fn clear(&self, rgb: u32) {
+        let l = ((rgb >> 16) & 255) * 299 + ((rgb >> 8) & 255) * 587 + (rgb & 255) * 114;
+        self.icon_ink.set(if l < 128000 { 0xF4F4F4 } else { 0x202020 });
         self.active_target().0.Clear(Some(&color(rgb)));
     }
 
@@ -2509,18 +2511,17 @@ impl Canvas {
 
     pub(crate) unsafe fn draw_platform_badge(&self, x: f32, y: f32, size: f32, kind: Kind) {
         if kind == Kind::ChatGpt {
-            self.fill([x, y, size, size], size * 0.24, 0xF4F4F4);
             if let Some(vec) = &self.vectors {
                 let (rt, cache) = self.active_target();
                 let mut prev = Default::default();
                 rt.GetTransform(&mut prev);
                 let mut xf = prev;
-                let s = size * 0.72 / 24.0;
+                let s = size * 0.84 / 24.0;
                 xf.M11 = s; xf.M12 = 0.0; xf.M21 = 0.0; xf.M22 = s;
-                xf.M31 = prev.M31 + x + size * 0.14;
-                xf.M32 = prev.M32 + y + size * 0.14;
+                xf.M31 = prev.M31 + x + size * 0.08;
+                xf.M32 = prev.M32 + y + size * 0.08;
                 rt.SetTransform(&xf);
-                cache.brush.SetColor(&color(0x202020));
+                cache.brush.SetColor(&color(self.icon_ink.get()));
                 rt.FillGeometry(&vec.chatgpt, &cache.brush, None);
                 rt.SetTransform(&prev);
             }
@@ -2760,6 +2761,7 @@ impl Canvas {
     }
 
     unsafe fn draw_host_body(&mut self, v: &HostView, l: &Layout, p: Palette) {
+        self.icon_ink.set(p.ink);
         if let Some(r) = l.split_divider {
             self.fill(r, 0.0, p.frame);
             let cy = r[1] + r[3] * 0.5;

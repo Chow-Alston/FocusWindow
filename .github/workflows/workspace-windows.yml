@@ -20,14 +20,16 @@ jobs:
       - name: Hash
         shell: pwsh
         run: |
-          $hash = (Get-FileHash target/release/FocusWindow.exe -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  FocusWindow.exe" | Set-Content -Encoding ascii target/release/FocusWindow.exe.sha256
+          $name = "FocusWindow-Workspace-v1.4.0-preview.1.exe"
+          Copy-Item target/release/FocusWindow.exe "target/release/$name"
+          $hash = (Get-FileHash "target/release/$name" -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $name" | Set-Content -Encoding ascii "target/release/$name.sha256"
       - uses: actions/upload-artifact@v4
         with:
-          name: FocusWindow-workspace-win-x64-preview
+          name: FocusWindow-Workspace-v1.4.0-preview.1-win-x64
           path: |
-            target/release/FocusWindow.exe
-            target/release/FocusWindow.exe.sha256
+            target/release/FocusWindow-Workspace-v1.4.0-preview.1.exe
+            target/release/FocusWindow-Workspace-v1.4.0-preview.1.exe.sha256
           if-no-files-found: error
       - name: Run isolated native window integration test
         run: cargo test --locked --test desktop workspace_login_and_split -- --exact --nocapture

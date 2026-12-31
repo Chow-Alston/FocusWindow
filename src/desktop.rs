@@ -213,11 +213,14 @@ impl Default for Settings {
 }
 
 fn is_account_key(key: &str) -> bool {
-    key.starts_with("wechat:account:") || key.starts_with("qq:account:")
+    key.starts_with("wechat:account:") || key.starts_with("qq:account:") || key == "chatgpt:account:desktop"
 }
 
 fn file() -> io::Result<PathBuf> {
-    Ok(std::env::current_exe()?.with_extension("json"))
+    let exe = std::env::current_exe()?;
+    let name = exe.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+    if name.starts_with("FocusWindow-Workspace-v") { Ok(exe.with_file_name("FocusWindow.json")) }
+    else { Ok(exe.with_extension("json")) }
 }
 
 impl Settings {
@@ -525,6 +528,23 @@ fn hidden_powershell(script: &str) -> io::Result<String> {
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
+static CHATGPT_ROOTS: std::sync::OnceLock<std::sync::RwLock<Vec<PathBuf>>> = std::sync::OnceLock::new();
+pub fn refresh_chatgpt_roots() {
+    let script = r#"Get-AppxPackage | Where-Object { $_.PackageFamilyName -in @('OpenAI.Codex_2p2nqsd0c76g0','OpenAI.ChatGPT-Desktop_2p2nqsd0c76g0','OpenAI.ChatGPT_2p2nqsd0c76g0') } | Select-Object -ExpandProperty InstallLocation"#;
+    if let Ok(roots) = hidden_powershell(script) {
+        let paths = roots.lines().map(str::trim).map(PathBuf::from).filter(|p| p.is_absolute()).collect();
+        if let Ok(mut guard) = CHATGPT_ROOTS.get_or_init(Default::default).write() { *guard = paths; }
+    }
+}
+pub fn is_registered_chatgpt_image(image: &std::path::Path) -> bool {
+    let Some(roots) = CHATGPT_ROOTS.get() else { return false };
+    let Ok(roots) = roots.read() else { return false };
+    roots.iter().any(|root| {
+        let path = image.to_string_lossy().to_ascii_lowercase();
+        let root = root.to_string_lossy().to_ascii_lowercase();
+        path.strip_prefix(&root).is_some_and(|suffix| matches!(suffix, "\\app\\chatgpt.exe" | "\\app\\codex.exe" | "\\chatgpt.exe" | "\\codex.exe"))
+    })
+}
 fn clash_running() -> io::Result<bool> {
     Ok(hidden_powershell("$p = Get-Process -Name 'clash-verge','Clash Verge' -ErrorAction SilentlyContinue; if ($p) { 'RUNNING' } else { 'STOPPED' }")? == "RUNNING")
 }
@@ -560,6 +580,7 @@ pub fn await_chatgpt_network(settings: &workspace::WorkspaceSettings) -> io::Res
 }
 
 pub fn launch_native_chatgpt() -> io::Result<()> {
+    refresh_chatgpt_roots();
     use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_LOCAL_SERVER, COINIT_MULTITHREADED};
     use windows::Win32::UI::Shell::{ApplicationActivationManager, IApplicationActivationManager, AO_NOERRORUI};
     use windows::core::PCWSTR;
