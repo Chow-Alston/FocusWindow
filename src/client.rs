@@ -1329,7 +1329,14 @@ impl Client {
         window_count(self.kind, self.hwnd)
     }
     pub unsafe fn is_login(&self) -> bool {
-        self.kind != Kind::ChatGpt && (login_title(self.kind, &raw_title(self.hwnd)) || self.title_count().is_none())
+        if self.kind == Kind::ChatGpt { return false; }
+        let title = raw_title(self.hwnd);
+        if login_title(self.kind, &title) { return true; }
+        if self.kind == Kind::Qq && title.eq_ignore_ascii_case("QQ") {
+            let style = self.embedded.as_ref().map(|e| e.style).unwrap_or_else(|| GetWindowLongW(self.hwnd, GWL_STYLE) as u32);
+            return style & WS_THICKFRAME == 0;
+        }
+        false
     }
     pub fn unread_count(&self) -> u32 {
         if self.embedded.is_some() {

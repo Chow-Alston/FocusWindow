@@ -44,6 +44,8 @@ const CLIENT_EVENT: u32 = WM_APP + 5;
 const RESIZE: u32 = WM_APP + 6;
 const MODAL_TRIGGER: u32 = WM_APP + 13;
 const SCAN_TIMER: usize = 1;
+const WORKSPACE_TIMER: usize = 16;
+const WORKSPACE_EVENT: u32 = WM_APP + 31;
 const BADGE_TIMER: usize = 2;
 const FIT_TIMER: usize = 6;
 const TOAST_TIMER: usize = 8;
@@ -258,8 +260,18 @@ impl Drop for Render {
     }
 }
 
+enum WorkspaceEvent {
+    NetworkReady(Result<(), String>),
+    LaunchFinished(Kind, Result<(), String>),
+}
+
 struct App {
     host: HWND,
+    workspace_managed: Vec<Kind>,
+    workspace_pending: Vec<(Kind, Instant)>,
+    workspace_network_pending: bool,
+    workspace_tx: std::sync::mpsc::Sender<WorkspaceEvent>,
+    workspace_rx: std::sync::mpsc::Receiver<WorkspaceEvent>,
     clients: Vec<Client>,
     qq_classic_count: usize,
     active_id: Option<u64>,
@@ -354,6 +366,7 @@ impl App {
         let (sampler, badge_rx) = badge::worker(host);
         let (account_tx, account_rx) = client::account_worker(host);
         let (update_tx, update_rx) = std::sync::mpsc::channel();
+        let (workspace_tx, workspace_rx) = std::sync::mpsc::channel();
         let tray_flash = notify::TrayFlash::start(host);
         let (tray, tray_v4) = desktop::tray_add(host, &[], pulse.icon());
         let hidden_startup =
@@ -361,6 +374,11 @@ impl App {
         let startup_auto_attach = hidden_startup && settings.auto_attach_enabled();
         Self {
             host,
+            workspace_managed: vec![],
+            workspace_pending: vec![],
+            workspace_network_pending: false,
+            workspace_tx,
+            workspace_rx,
             clients: vec![],
             qq_classic_count: 0,
             active_id: None,
@@ -1956,12 +1974,100 @@ impl App {
         self.focus_current_client(false);
     }
 
+    unsafe fn request_workspace(&mut self, app: workspace::AppKind) {
+        let kind = app.client_kind();
+        if self.workspace_pending.iter().any(|(k, _)| *k == kind) {
+            self.show_toast(format!("{} 正在启动", kind.label()));
+            return;
+        }
+        if kind == Kind::ChatGpt && !self.workspace_managed.contains(&kind) {
+            if self.workspace_network_pending { return; }
+            self.workspace_network_pending = true;
+            let settings = self.settings.workspace.clone();
+            let tx = self.workspace_tx.clone();
+            let host = self.host as usize;
+            self.show_toast("正在检查 Clash Verge 与 ChatGPT 网络");
+            std::thread::spawn(move || {
+                let result = desktop::await_chatgpt_network(&settings).map_err(|e| e.to_string());
+                let _ = tx.send(WorkspaceEvent::NetworkReady(result));
+                unsafe { PostMessageW(host as HWND, WORKSPACE_EVENT, 0, 0); }
+            });
+            return;
+        }
+        self.start_workspace_native(kind);
+    }
+
+    unsafe fn start_workspace_native(&mut self, kind: Kind) {
+        if !self.workspace_managed.contains(&kind) { self.workspace_managed.push(kind); }
+        self.scan();
+        if let Some(i) = self.clients.iter().position(|c| c.kind == kind && c.valid() && c.embedded.is_some()) {
+            self.select(i, true);
+            return;
+        }
+        let ids: Vec<_> = self.clients.iter().filter(|c| c.kind == kind && c.valid()).map(|c| c.id).collect();
+        if !ids.is_empty() {
+            self.dock_ids(&ids);
+            return;
+        }
+        self.workspace_pending.push((kind, Instant::now()));
+        SetTimer(self.host, WORKSPACE_TIMER, 200, None);
+        self.show_toast(format!("正在启动{}并等待原生窗口", kind.label()));
+        let settings = self.settings.workspace.clone();
+        let tx = self.workspace_tx.clone();
+        let host = self.host as usize;
+        std::thread::spawn(move || {
+            let result = if kind == Kind::ChatGpt { desktop::launch_native_chatgpt() }
+                else { desktop::launch_workspace_messenger(kind, &settings) };
+            let _ = tx.send(WorkspaceEvent::LaunchFinished(kind, result.map_err(|e| e.to_string())));
+            unsafe { PostMessageW(host as HWND, WORKSPACE_EVENT, 0, 0); }
+        });
+    }
+
+    unsafe fn poll_workspace(&mut self) {
+        while let Ok(event) = self.workspace_rx.try_recv() {
+            match event {
+                WorkspaceEvent::NetworkReady(result) => {
+                    self.workspace_network_pending = false;
+                    match result {
+                        Ok(()) => self.start_workspace_native(Kind::ChatGpt),
+                        Err(e) => self.show_toast(e),
+                    }
+                }
+                WorkspaceEvent::LaunchFinished(kind, Err(e)) => {
+                    self.workspace_pending.retain(|(k, _)| *k != kind);
+                    self.workspace_managed.retain(|k| *k != kind);
+                    self.show_toast(format!("{} 启动失败：{e}", kind.label()));
+                }
+                WorkspaceEvent::LaunchFinished(_, Ok(())) => {}
+            }
+        }
+        if !self.workspace_pending.is_empty() {
+            self.scan();
+            let mut timed_out = Vec::new();
+            self.workspace_pending.retain(|(kind, started)| {
+                if self.clients.iter().any(|c| c.kind == *kind && c.embedded.is_some() && c.valid()) {
+                    return false;
+                }
+                if started.elapsed() > Duration::from_secs(45) {
+                    timed_out.push(*kind);
+                    return false;
+                }
+                true
+            });
+            for kind in timed_out {
+                self.show_toast(format!("{} 窗口接管超时，请检查客户端状态后重试", kind.label()));
+            }
+        }
+        if self.workspace_pending.is_empty() { KillTimer(self.host, WORKSPACE_TIMER); }
+    }
+
     unsafe fn scan(&mut self) -> usize {
         if self.resizing || self.drag_start.is_some() {
             return 0;
         }
         self.detach_classic_clients();
         let before = self.current().map(|c| c.hwnd);
+        let before_kind = self.current().map(|c| c.kind);
         let n = self.clients.len();
         self.clients.retain_mut(|c| {
             let keep = c.valid()
@@ -1980,7 +2086,7 @@ impl App {
         let startup_auto_attach = std::mem::take(&mut self.startup_auto_attach);
         let mut changed = self.clients.len() != n;
         let mut added = 0usize;
-        for mut c in client::discover() {
+        for mut c in client::discover_managed(&self.workspace_managed) {
             if self.clients.iter().any(|old| old.hwnd == c.hwnd) {
                 continue;
             }
@@ -1990,7 +2096,7 @@ impl App {
             let exact_reattach = reattach
                 .iter()
                 .any(|t| t.matches(c.hwnd as usize, c.pid, c.start_time));
-            if exact_reattach || startup_auto_attach {
+            if exact_reattach || startup_auto_attach || self.workspace_managed.contains(&c.kind) {
                 let _ = c.attach(self.host);
             }
             self.clients.push(c);
@@ -2015,6 +2121,8 @@ impl App {
             }
             self.active_id = before
                 .and_then(|h| self.clients.iter().find(|c| c.hwnd == h).map(|c| c.id))
+                .or_else(|| before_kind.and_then(|k| self.clients.iter().find(|c| c.kind == k && c.embedded.is_some()).map(|c| c.id)))
+                .or_else(|| self.clients.iter().find(|c| c.embedded.is_some()).map(|c| c.id))
                 .or_else(|| self.clients.first().map(|c| c.id));
             self.ensure_active();
             self.tray_flash.refresh_ids();
@@ -3185,6 +3293,7 @@ impl App {
                 self.only_unread = false;
                 self.redraw_host();
             }
+            ui::Hit::App(i) => { if let Some(&app) = workspace::SUPPORTED_APPS.get(i) { self.request_workspace(app); } }
             ui::Hit::Add => self.queue_modal(PendingModal::AddDialog),
             ui::Hit::Filter => {
                 self.only_unread = !self.only_unread;
@@ -3325,7 +3434,7 @@ impl App {
     }
 
     fn tab_stops(&self) -> Vec<ui::Hit> {
-        let mut stops = vec![ui::Hit::Fold];
+        let mut stops = vec![ui::Hit::Fold, ui::Hit::App(0), ui::Hit::App(1), ui::Hit::App(2)];
         let vis = self.visible_indices();
         if !vis.is_empty() {
             let focus_vis = self
@@ -3833,6 +3942,8 @@ impl App {
             WM_TIMER if wp == SCAN_TIMER => {
                 self.scan();
             }
+            WM_TIMER if wp == WORKSPACE_TIMER => self.poll_workspace(),
+            WORKSPACE_EVENT => self.poll_workspace(),
             WM_TIMER if wp == BADGE_TIMER => {
                 self.expire_toast_if_due();
                 self.sample();
@@ -4224,6 +4335,7 @@ impl App {
                 }
             }
             _ if m == self.shell && m != 0 && wp as u32 == HSHELL_WINDOWCREATED => {
+                if !self.workspace_managed.is_empty() { self.scan(); }
                 if let Some(c) = self.clients.iter().find(|c| c.hwnd == lp as HWND) {
                     c.hide_qq_tab(&mut self.taskbar_badge, true);
                 }
@@ -5137,6 +5249,15 @@ unsafe extern "system" fn client_win_event(
         return;
     }
     let root = GetAncestor(w, GA_ROOT);
+    if event == EVENT_OBJECT_SHOW && root == w && object == OBJID_WINDOW && child == 0 {
+        APP.with(|cell| {
+            if let Ok(s) = cell.try_borrow() {
+                if let Some(app) = s.as_ref().filter(|a| !a.workspace_managed.is_empty()) {
+                    PostMessageW(app.host, WM_TIMER, SCAN_TIMER, 0);
+                }
+            }
+        });
+    }
     if matches!(
         event,
         EVENT_OBJECT_HIDE
@@ -5346,6 +5467,16 @@ unsafe fn run() {
                 }
             });
         }
+    }
+    if !is_updated {
+        APP.with(|cell| {
+            if let Ok(mut s) = cell.try_borrow_mut() {
+                if let Some(app) = s.as_mut() {
+                    let targets: Vec<_> = app.settings.workspace.startup_apps().collect();
+                    for kind in targets { app.request_workspace(kind); }
+                }
+            }
+        });
     }
     let mut msg = MSG::default();
     while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {

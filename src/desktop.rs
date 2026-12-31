@@ -457,6 +457,113 @@ unsafe fn installed_path(kind: Kind) -> Option<PathBuf> {
     }
 }
 
+fn workspace_exe(path: &std::path::Path) -> io::Result<()> {
+    use std::os::windows::process::CommandExt;
+    use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+    if !path.is_absolute() || !path.is_file() {
+        return Err(io::Error::other("未找到应用安装路径"));
+    }
+    let mut child = std::process::Command::new(path)
+        .current_dir(path.parent().ok_or_else(|| io::Error::other("无效安装路径"))?)
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()?;
+    // Reap the process handle without blocking the host. The application owns its lifetime.
+    std::thread::spawn(move || { let _ = child.wait(); });
+    Ok(())
+}
+
+fn app_path_from_registry(exe: &str) -> Option<PathBuf> {
+    let key = wide(&format!("Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\{exe}"));
+    [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE].into_iter().find_map(|root| unsafe {
+        let value = string_value(root, key.as_ptr(), null())?;
+        let path = PathBuf::from(value.trim_matches('"'));
+        (path.is_absolute() && path.is_file()).then_some(path)
+    })
+}
+
+pub fn launch_workspace_messenger(kind: Kind, settings: &workspace::WorkspaceSettings) -> io::Result<()> {
+    let (configured, names): (&Option<String>, &[&str]) = match kind {
+        Kind::WeChat => (&settings.wechat_path, &["Weixin.exe", "WeChat.exe"]),
+        Kind::Qq => (&settings.qq_path, &["QQ.exe"]),
+        Kind::ChatGpt => return Err(io::Error::other("ChatGPT 必须先通过网络门控")),
+    };
+    let path = if let Some(path) = configured {
+        Some(PathBuf::from(path))
+    } else {
+        unsafe { installed_path(kind) }
+            .or_else(|| names.iter().find_map(|name| app_path_from_registry(name)))
+    }.ok_or_else(|| io::Error::other("未找到安装位置；请在配置文件中指定应用路径"))?;
+    if !kind.matches_path(&path) { return Err(io::Error::other("应用路径与类型不匹配")); }
+    workspace_exe(&path)
+}
+
+// Only query process metadata; never start a console window or execute user-supplied shell text.
+fn hidden_powershell(script: &str) -> io::Result<String> {
+    use std::os::windows::process::CommandExt;
+    use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+    let system = std::env::var_os("SystemRoot").ok_or_else(|| io::Error::other("SystemRoot 不可用"))?;
+    let output = std::process::Command::new(PathBuf::from(system).join(r"System32\WindowsPowerShell\v1.0\powershell.exe"))
+        .args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script])
+        .creation_flags(CREATE_NO_WINDOW).output()?;
+    if !output.status.success() { return Err(io::Error::other("Windows 应用检测失败")); }
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+}
+
+fn clash_running() -> io::Result<bool> {
+    Ok(hidden_powershell("$p = Get-Process -Name 'clash-verge','Clash Verge' -ErrorAction SilentlyContinue; if ($p) { 'RUNNING' } else { 'STOPPED' }")? == "RUNNING")
+}
+
+fn clash_path(config: &workspace::WorkspaceSettings) -> Option<PathBuf> {
+    if let Some(path) = &config.clash_verge_path { return Some(PathBuf::from(path)); }
+    if let Some(path) = app_path_from_registry("clash-verge.exe") { return Some(path); }
+    for root in ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"] {
+        if let Some(dir) = std::env::var_os(root) {
+            for relative in [r"Clash Verge\clash-verge.exe", r"Clash Verge Rev\clash-verge.exe", r"Programs\Clash Verge\clash-verge.exe"] {
+                let path = PathBuf::from(&dir).join(relative);
+                if path.is_file() { return Some(path); }
+            }
+        }
+    }
+    None
+}
+
+pub fn await_chatgpt_network(settings: &workspace::WorkspaceSettings) -> io::Result<()> {
+    if !clash_running()? {
+        let path = clash_path(settings).ok_or_else(|| io::Error::other("未找到 Clash Verge；请配置 clash_verge_path"))?;
+        if !path.file_name().is_some_and(|n| n.eq_ignore_ascii_case("clash-verge.exe") || n.eq_ignore_ascii_case("Clash Verge.exe")) {
+            return Err(io::Error::other("Clash Verge 路径不匹配"));
+        }
+        workspace_exe(&path)?;
+    }
+    let deadline = Instant::now() + Duration::from_secs(90);
+    while Instant::now() < deadline {
+        if updater::chatgpt_reachable() && clash_running()? { return Ok(()); }
+        std::thread::sleep(Duration::from_secs(2));
+    }
+    Err(io::Error::other("ChatGPT 网络不可达，未启动客户端。请检查 Clash Verge 后重试"))
+}
+
+pub fn launch_native_chatgpt() -> io::Result<()> {
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_LOCAL_SERVER, COINIT_MULTITHREADED};
+    use windows::Win32::UI::Shell::{ApplicationActivationManager, IApplicationActivationManager, AO_NOERRORUI};
+    use windows::core::PCWSTR;
+    let ids = hidden_powershell("Get-StartApps | Where-Object { $_.Name -eq 'ChatGPT' -and $_.AppID -like 'OpenAI.ChatGPT*' } | Select-Object -ExpandProperty AppID")?;
+    let mut ids = ids.lines().map(str::trim).filter(|s| s.to_ascii_lowercase().starts_with("openai.chatgpt") && s.contains('!'));
+    let id = ids.next().ok_or_else(|| io::Error::other("未发现官方 Microsoft Store ChatGPT 客户端"))?;
+    if ids.next().is_some() { return Err(io::Error::other("发现多个 ChatGPT 应用 ID，拒绝猜测")); }
+    let id = wide(id);
+    unsafe {
+        CoInitializeEx(None, COINIT_MULTITHREADED).ok().map_err(io::Error::other)?;
+        let result = (|| {
+            let manager = CoCreateInstance::<_, IApplicationActivationManager>(&ApplicationActivationManager, None, CLSCTX_LOCAL_SERVER)?;
+            manager.ActivateApplication(PCWSTR(id.as_ptr()), PCWSTR::null(), AO_NOERRORUI)?;
+            Ok::<(), windows::core::Error>(())
+        })();
+        CoUninitialize();
+        result.map_err(io::Error::other)
+    }
+}
+
 pub unsafe fn launch(host: HWND, kind: Kind) -> io::Result<()> {
     let mut path = installed_path(kind);
     if path.is_none() {

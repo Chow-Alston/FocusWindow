@@ -687,6 +687,7 @@ pub enum Hit {
     Caption,
     Fold,
     Account(usize),
+    App(usize),
     NoUnreadReset,
     Add,
     Filter,
@@ -789,6 +790,7 @@ pub struct Layout {
     pub rail_radius: f32,
     pub fold_btn: [f32; 4],
     pub rail_title: [f32; 4],
+    pub app_rows: [[f32; 4]; 3],
     pub account_clip: [f32; 4],
     pub account_rows: Vec<[f32; 4]>,
     pub no_unread_btn: Option<[f32; 4]>,
@@ -867,7 +869,10 @@ pub fn compute_layout(
     let divider_y = next_y + btn_h + bot_gap + 4.0;
     let settings_y = divider_y + 5.0 + bot_gap;
 
-    let account_clip = [rail[0], rail[1] + top_h, rail_w, (bot_top - (rail[1] + top_h)).max(0.0)];
+    let app_top = rail[1] + top_h;
+    let app_rows = std::array::from_fn(|i| [rail[0] + 6.0, app_top + i as f32 * 34.0, rail_w - 12.0, 32.0]);
+    let accounts_top = app_top + 108.0;
+    let account_clip = [rail[0], accounts_top, rail_w, (bot_top - accounts_top).max(0.0)];
     let row_h = item_height(collapsed) as f32;
     let row_gap = if h_dip < 620.0 { 4.0 } else { 8.0 };
 
@@ -938,6 +943,7 @@ pub fn compute_layout(
         rail_radius,
         fold_btn,
         rail_title,
+        app_rows,
         account_clip,
         account_rows,
         no_unread_btn,
@@ -991,6 +997,7 @@ impl Layout {
         if contains(self.settings_btn, x, y) {
             return Hit::Settings;
         }
+        for (i, row) in self.app_rows.iter().enumerate() { if contains(*row, x, y) { return Hit::App(i); } }
         if contains(self.account_clip, x, y) {
             for (i, &r) in self.account_rows.iter().enumerate() {
                 if contains(r, x, y) {
@@ -1018,6 +1025,7 @@ impl Layout {
         match hit {
             Hit::Fold => Some(self.fold_btn),
             Hit::Account(i) => self.account_rows.get(i).copied(),
+            Hit::App(i) => self.app_rows.get(i).copied(),
             Hit::NoUnreadReset => self.no_unread_btn,
             Hit::Add => Some(self.add_btn),
             Hit::Filter => Some(self.filter_btn),
@@ -2794,7 +2802,7 @@ impl Canvas {
         // 顶部折叠按钮与展开标题
         let ta = if v.reduced_motion { 1.0 } else { v.text_alpha.clamp(0.0, 1.0) };
         if !v.collapsed {
-            self.text_a("我的账号", l.rail_title, F_TITLE, p.ink, ta);
+            self.text_a("工作空间", l.rail_title, F_TITLE, p.ink, ta);
         }
         if v.hover == Hit::Fold || v.pressed == Hit::Fold {
             self.fill(l.fold_btn, 20.0, p.rail_hover);
@@ -2812,6 +2820,23 @@ impl Canvas {
                 2.0,
                 p.focus,
             );
+        }
+
+        for (i, app) in workspace::SUPPORTED_APPS.into_iter().enumerate() {
+            let row = l.app_rows[i];
+            let hit = Hit::App(i);
+            let kind = app.client_kind();
+            let running = v.visible_items.iter().any(|item| item.kind == kind && item.embedded);
+            if v.hover == hit || v.pressed == hit {
+                self.fill(row, 10.0, p.rail_hover);
+            }
+            let icon_x = if v.collapsed { row[0] + (row[2] - 22.0) / 2.0 } else { row[0] + 8.0 };
+            self.draw_platform_badge(icon_x, row[1] + 5.0, 22.0, kind);
+            if !v.collapsed {
+                self.text_a(app.label(), [row[0] + 38.0, row[1], row[2] - 55.0, row[3]], F_MENU, p.ink, ta);
+                self.dot(row[0] + row[2] - 9.0, row[1] + 16.0, 3.0, if running { 0x20B879 } else { p.minor });
+            }
+            if v.keyboard_focus && v.focus == hit { self.stroke(row, 10.0, 2.0, p.focus); }
         }
 
         // 账号滚动区裁剪绘制

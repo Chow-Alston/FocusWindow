@@ -13,6 +13,13 @@ pub enum AppKind {
 pub const SUPPORTED_APPS: [AppKind; 3] = [AppKind::WeChat, AppKind::Qq, AppKind::ChatGpt];
 
 impl AppKind {
+    pub fn client_kind(self) -> crate::client::Kind {
+        match self {
+            Self::WeChat => crate::client::Kind::WeChat,
+            Self::Qq => crate::client::Kind::Qq,
+            Self::ChatGpt => crate::client::Kind::ChatGpt,
+        }
+    }
     pub fn label(self) -> &'static str {
         match self {
             Self::WeChat => "微信",
@@ -30,6 +37,9 @@ pub struct WorkspaceSettings {
     pub auto_start_chatgpt: bool,
     pub split: bool,
     pub split_percent: u8,
+    pub wechat_path: Option<String>,
+    pub qq_path: Option<String>,
+    pub clash_verge_path: Option<String>,
 }
 
 impl Default for WorkspaceSettings {
@@ -40,6 +50,9 @@ impl Default for WorkspaceSettings {
             auto_start_chatgpt: false,
             split: false,
             split_percent: 50,
+            wechat_path: None,
+            qq_path: None,
+            clash_verge_path: None,
         }
     }
 }

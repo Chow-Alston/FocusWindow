@@ -692,6 +692,14 @@ unsafe fn open_winhttp_request(
     Ok((session, connect, request, status))
 }
 
+/// Validate a real HTTPS response through Windows' automatic proxy.
+pub fn chatgpt_reachable() -> bool {
+    unsafe {
+        open_winhttp_request("https://chatgpt.com/", "", 4000, false)
+            .is_ok_and(|(_, _, _, status)| (200..400).contains(&status))
+    }
+}
+
 unsafe fn query_header_string(req: *mut c_void, level: u32) -> Option<String> {
     let mut buf = [0u16; 1024];
     let mut bytes = (buf.len() * 2) as u32;
