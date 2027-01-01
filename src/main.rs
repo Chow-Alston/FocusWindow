@@ -1492,7 +1492,7 @@ impl App {
         let dpi = GetDpiForWindow(self.host).max(96) as i32;
         let [left,right] = workspace::horizontal_split(
             workspace::Area { x:area.left,y:area.top,width:area.right-area.left,height:area.bottom-area.top },
-            self.settings.workspace.split_percent,ui::scale(8,dpi),ui::scale(540,dpi))?;
+            self.settings.workspace.split_percent,ui::scale(8,dpi),ui::scale(360,dpi))?;
         let rect = |r: workspace::Area| RECT {left:r.x,top:r.y,right:r.x+r.width,bottom:r.y+r.height};
         Some([(indices[0],rect(left)),(indices[1],rect(right))])
     }
@@ -2576,12 +2576,13 @@ impl App {
         let now = Instant::now();
         for c in &mut self.clients {
             if c.kind == Kind::ChatGpt || c.is_login() { continue; }
-            let need_account = (c.account.is_none() || (c.kind == Kind::Qq && c.qq_number().is_none())) && c.account_probes < 8;
-            // 后台账号也要补采，但不能从重叠的桌面位置取图。
-            let need_avatar = prepare_avatar_probe(c, now)
-                && IsIconic(c.hwnd) == 0
-                && IsWindowVisible(c.hwnd) != 0
+            let can_sample = IsIconic(c.hwnd) == 0 && IsWindowVisible(c.hwnd) != 0
                 && IsIconic(GetAncestor(c.hwnd, GA_ROOT)) == 0;
+            let known_qq_number = c.qq_number().map(str::to_owned);
+            // Do not spend the identity retry budget while the client is hidden/minimized.
+            let need_account = can_sample && c.account.is_none() && c.account_probes < 8;
+            // Verified QQ identities can fetch their source image without a visible window.
+            let need_avatar = (can_sample || known_qq_number.is_some()) && prepare_avatar_probe(c, now);
             if !need_account && !need_avatar {
                 continue;
             }
@@ -2590,7 +2591,8 @@ impl App {
             if self.account_tx.try_send(client::UiaRequest::ProbeAccount {
                 id: c.id,
                 avatar_at,
-                allow_screen: c.embedded.is_none() || (self.active_id == Some(c.id) && !c.parked()),
+                known_qq_number,
+                allow_screen: can_sample && (c.embedded.is_none() || (self.active_id == Some(c.id) && !c.parked())),
                 hwnd: c.hwnd as usize,
                 pid: c.pid,
                 kind: c.kind,
@@ -2641,6 +2643,10 @@ impl App {
                     if self.clients[i].kind == Kind::Qq && self.clients[i].qq_number().is_some() {
                         let number = self.clients[i].qq_number().unwrap().to_owned();
                         self.clients[i].note = number;
+                        // Identity may arrive after a low-resolution screenshot was accepted.
+                        if self.clients[i].account_avatar.as_ref().is_none_or(|a| a.source_side() < 100) {
+                            schedule_manual_avatar_refresh(&mut self.clients[i], now);
+                        }
                         sort_needed = true;
                         ui_changed = true;
                         save_needed = true;
@@ -5227,6 +5233,19 @@ unsafe fn run_pending_modal(host: HWND) {
                             if let Some(app) = state.as_mut() {
                                 if let Some(idx) = app.index_of(cid) {
                                     app.clients[idx].note = res.note.clone();
+                                    // A numeric remark explicitly entered by the user is an opt-in
+                                    // fallback for an otherwise unidentified QQ account.
+                                    // Never replace an automatically verified identity by a note.
+                                    if app.clients[idx].kind == Kind::Qq && app.clients[idx].qq_number().is_none() {
+                                        let n = res.note.trim();
+                                        if (5..=12).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit()) {
+                                            let key = format!("qq:uin:{n}");
+                                            if !app.clients.iter().any(|c| c.account.as_deref() == Some(key.as_str())) {
+                                                app.clients[idx].account = Some(key);
+                                                app.clients[idx].account_avatar = None;
+                                            }
+                                        }
+                                    }
                                     app.clients[idx].tone = Some(res.tone);
                                     app.clients[idx].badge_mode = res.mode;
                                     app.clients[idx].avatar_path = res.avatar_path.clone();
@@ -6011,6 +6030,7 @@ fn apply_avatar_update(c: &mut Client, avatar: client::Avatar, now: Instant) -> 
 }
 
 fn schedule_avatar_recheck_on_dock(c: &mut Client, now: Instant) {
+    if c.kind == Kind::Qq && c.qq_number().is_none() { c.account_probes = 0; }
     if c.account_avatar.is_none() {
         c.avatar_probe_at = None;
     } else {
