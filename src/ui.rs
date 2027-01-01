@@ -2233,6 +2233,21 @@ impl Canvas {
         true
     }
 
+    // Settings uses logical DIP coordinates with a clipped, scrollable body.
+    pub(crate) unsafe fn dialog_offset(&self, dy:f32) {
+        let rt=self.active_target().0;
+        let mut xf=Default::default();
+        rt.GetTransform(&mut xf);
+        xf.M11=1.0;xf.M12=0.0;xf.M21=0.0;xf.M22=1.0;xf.M31=0.0;xf.M32=dy;
+        rt.SetTransform(&xf);
+    }
+    pub(crate) unsafe fn dialog_clip(&self,left:f32,top:f32,right:f32,bottom:f32){
+        self.active_target().0.PushAxisAlignedClip(&D2D_RECT_F{left,top,right,bottom},D2D1_ANTIALIAS_MODE_ALIASED);
+    }
+    pub(crate) unsafe fn dialog_unclip(&self){
+        self.active_target().0.PopAxisAlignedClip();
+    }
+
     pub(crate) unsafe fn finish(&mut self, w: HWND) {
         if let Err(err) = self.dc.EndDraw(None, None) {
             if err.code() == D2DERR_RECREATE_TARGET {
