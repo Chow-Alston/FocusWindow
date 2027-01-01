@@ -723,6 +723,7 @@ pub struct Embedded {
     motion_clipped: Cell<bool>,
     chatgpt_last_reveal: Cell<Option<Instant>>,
     chatgpt_reveal_until: Cell<Option<Instant>>,
+    chatgpt_fit_request: Cell<Option<(i32,i32,i32,i32,Instant)>>,
     // 首次接入后同步状态机：同尺寸再接入时通过真实异步 1px 宽扰动再恢复，
     // 迫使 Chromium/Electron 产生真实不同宽度的 resize 并重建跨进程 DComp/Viz 表面，避免白屏。
     post_attach_sync: Cell<PostAttachSync>,
@@ -1476,15 +1477,37 @@ impl Client {
     pub unsafe fn rebind_chatgpt_child(&mut self)->bool {
         if self.kind!=Kind::ChatGpt || self.valid(){return false;}
         let Some(e)=self.embedded.as_ref() else{return false};
-        if IsWindow(self.hwnd)!=0 {return false;}
+        if IsWindow(self.hwnd)!=0 {
+            // The native app may restore its top-level style/owner during navigation.
+            // GetParent alone also returns the owner of a popup, which is NOT embedding.
+            let w=self.hwnd;
+            let mut pid=0;
+            GetWindowThreadProcessId(w,&mut pid);
+            if pid!=self.pid || identity(Kind::ChatGpt,w,pid).is_none_or(|(_,ts)|ts!=self.start_time)
+                || IsHungAppWindow(w)!=0 || IsWindow(e.pane)==0 {return false;}
+            let style=GetWindowLongW(w,GWL_STYLE) as u32;
+            let child=(style & !(WS_POPUP|WS_CAPTION|WS_THICKFRAME|WS_SYSMENU|WS_MINIMIZEBOX|WS_BORDER|WS_DLGFRAME|WS_MINIMIZE|WS_MAXIMIZE))
+                | WS_CHILD | WS_MAXIMIZEBOX;
+            let ex=GetWindowLongW(w,GWL_EXSTYLE) as u32;
+            if !set_style(w,GWL_STYLE,child) || !set_style(w,GWL_EXSTYLE,ex & !(WS_EX_APPWINDOW|WS_EX_WINDOWEDGE|WS_EX_CLIENTEDGE|WS_EX_DLGMODALFRAME|WS_EX_STATICEDGE)) {return false;}
+            SetParent(w,e.pane);
+            if GetAncestor(w,GA_PARENT)!=e.pane || GetWindowLongW(w,GWL_STYLE) as u32 & WS_CHILD==0 {return false;}
+            SetWindowPos(w,null_mut(),0,0,0,0,SWP_FRAMECHANGED|SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE|SWP_ASYNCWINDOWPOS);
+            e.chatgpt_fit_request.set(None);
+            e.post_attach_sync.set(PostAttachSync::None);
+            e.last_screen_pos.set(None);
+            self.request_chatgpt_reveal();
+            return true;
+        }
         let child=pane_client_child(e.pane);
         if child.is_null() || child==self.hwnd{return false;}
         let mut pid=0;
         GetWindowThreadProcessId(child,&mut pid);
         if pid!=self.pid{return false;}
         let Some((key,started))=identity(Kind::ChatGpt,child,pid) else{return false};
-        if started!=self.start_time{return false;}
+        if started!=self.start_time || GetAncestor(child,GA_PARENT)!=e.pane || GetWindowLongW(child,GWL_STYLE) as u32 & WS_CHILD==0 {return false;}
         self.hwnd=child;self.key=key;self.focus=null_mut();self.generation=next_generation();
+        e.chatgpt_fit_request.set(None);
         e.post_attach_sync.set(PostAttachSync::Pending);
         e.last_screen_pos.set(None);
         self.request_chatgpt_reveal();
@@ -1495,7 +1518,9 @@ impl Client {
         GetWindowThreadProcessId(self.hwnd, &mut pid) != 0
             && pid == self.pid
             && match &self.embedded {
-                Some(e) => GetParent(self.hwnd) == e.pane,
+                Some(e) => if self.kind==Kind::ChatGpt {
+                    GetAncestor(self.hwnd,GA_PARENT)==e.pane && GetWindowLongW(self.hwnd,GWL_STYLE) as u32 & WS_CHILD!=0
+                } else {GetParent(self.hwnd) == e.pane},
                 None => (classify_window_raw(self.hwnd, false) == Some(WindowMatch::Client(self.kind)) && self.title_count().is_some())
                      || (self.workspace_candidate && (
                          workspace_window_kind(self.hwnd, false) == Some(self.kind)
@@ -1614,6 +1639,7 @@ impl Client {
             motion_clipped: Cell::new(false),
             chatgpt_last_reveal: Cell::new(None),
             chatgpt_reveal_until: Cell::new(None),
+            chatgpt_fit_request: Cell::new(None),
             post_attach_sync: Cell::new(if self.kind != Kind::WeChat {
                 PostAttachSync::Pending
             } else {
@@ -1703,7 +1729,7 @@ impl Client {
             )
         {
             SetParent(w, pane);
-            if GetParent(w) == pane {
+            if GetParent(w) == pane && (self.kind!=Kind::ChatGpt || (GetAncestor(w,GA_PARENT)==pane && GetWindowLongW(w,GWL_STYLE) as u32 & WS_CHILD!=0)) {
                 let policy = 1i32; // DWMNCRP_DISABLED
                 windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute(
                     w,
@@ -1787,7 +1813,9 @@ impl Client {
         if !pause.is_drained() {
             return false;
         }
-        if self.valid() {
+        // Even if the app restored its popup style, release our ownership safely.
+        if self.valid() || (self.kind==Kind::ChatGpt && IsWindow(self.hwnd)!=0 && GetParent(self.hwnd)==e.pane
+            && chatgpt_process_alive(self.pid,self.start_time)) {
             let hung = IsHungAppWindow(self.hwnd) != 0;
             if !hung {
                 PostMessageW(self.hwnd, WM_CANCELMODE, 0, 0);
@@ -2284,6 +2312,26 @@ impl Client {
         } else {
             (0, 0)
         };
+        // ChatGPT must be moved in child-relative coordinates. Use a bounded
+        // asynchronous fit request; a renderer minimum-size constraint must not
+        // produce an endless resize storm or move the top-level window on screen.
+        if self.kind==Kind::ChatGpt {
+            let x=-ins.left-pad;let y=-ins.top;
+            let aligned=self.content_rect().is_some_and(|cr| EqualRect(&cr,&pane_r)!=0);
+            if aligned {
+                e.chatgpt_fit_request.set(None);
+                if e.post_attach_sync.replace(PostAttachSync::None)!=PostAttachSync::None {
+                    RedrawWindow(self.hwnd,null(),null_mut(),RDW_INVALIDATE|RDW_ALLCHILDREN|RDW_FRAME);
+                }
+                return true;
+            }
+            let now=Instant::now();
+            if e.chatgpt_fit_request.get().is_some_and(|(px,py,pw,ph,t)| (px,py,pw,ph)==(x,y,target_w,target_h) && now.duration_since(t)<Duration::from_millis(100)) {return false;}
+            e.chatgpt_fit_request.set(Some((x,y,target_w,target_h,now)));
+            SetWindowPos(self.hwnd,null_mut(),x,y,target_w,target_h,SWP_NOACTIVATE|SWP_NOZORDER|SWP_ASYNCWINDOWPOS);
+            e.post_attach_sync.set(PostAttachSync::Pending);
+            return false;
+        }
         let (next_sync, step) = step_post_attach_sync(
             e.post_attach_sync.get(),
             cur_w,
@@ -2501,7 +2549,7 @@ impl Client {
             let mut previous=RECT::default();
             let size_changed=GetClientRect(e.pane,&mut previous)==0 || previous.right!=width || previous.bottom!=height;
             if show_flag!=0 || size_changed {
-                self.request_chatgpt_reveal();
+                if show_flag!=0 {self.request_chatgpt_reveal();}
                 e.post_attach_sync.set(PostAttachSync::Pending);
             }
         }
