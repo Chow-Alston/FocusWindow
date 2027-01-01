@@ -1018,8 +1018,7 @@ unsafe fn classify_window_raw(w: HWND, require_visible: bool) -> Option<WindowMa
         && (style & WS_THICKFRAME != 0)
         && (!FindWindowExW(w, null_mut(), w!("Chrome_RenderWidgetHostHWND"), null()).is_null()
             // QQ can defer its renderer until restored; require the strict main title.
-            || ((IsIconic(w) != 0 || IsWindowVisible(w) == 0)
-                && window_count(Kind::Qq, w).is_some()));
+            || (IsIconic(w) != 0 && window_count(Kind::Qq, w).is_some()));
     if !is_wechat && !is_qq {
         return None;
     }
@@ -2297,7 +2296,7 @@ impl Client {
     // 判断已嵌入子窗口是否相对父容器发生了纯平移（宽高不变），用于识别拖动客户端标题栏。
     pub unsafe fn move_offset(&self) -> Option<(i32, i32)> {
         let e = self.embedded.as_ref()?;
-        if self.parked() || !self.valid() || IsHungAppWindow(self.hwnd) != 0 {
+        if e.motion_clipped.get() || self.parked() || !self.valid() || IsHungAppWindow(self.hwnd) != 0 {
             return None;
         }
         let mut pane_r = RECT::default();
@@ -2324,7 +2323,7 @@ impl Client {
     }
     pub unsafe fn inspect_control(&self, resizing: bool) -> Option<ControlAction> {
         let e = self.embedded.as_ref()?;
-        if resizing || !self.valid() || IsHungAppWindow(self.hwnd) != 0 {
+        if resizing || e.motion_clipped.get() || !self.valid() || IsHungAppWindow(self.hwnd) != 0 {
             return None;
         }
         if IsIconic(self.hwnd) != 0 {
@@ -3210,6 +3209,16 @@ unsafe fn wechat_visible_avatar(hwnd: HWND, allow_screen: bool) -> Option<Avatar
         windows::Win32::Foundation::RECT { left: pt.x, top: pt.y, right: pt.x+side, bottom: pt.y+side }, true)
 }
 fn explicit_qq_number(value: &str) -> Option<&str> {
+    // QQ NT's own profile card renders "QQ 123456789", without a colon.
+    // Accept only an entire labelled line, not digits inside a nickname.
+    for line in value.lines() {
+        let line=line.trim();
+        if let Some(rest)=line.strip_prefix("QQ") {
+            if rest.starts_with(char::is_whitespace) {
+                if let Some(n)=plain_qq_number(rest) { return Some(n); }
+            }
+        }
+    }
     for label in ["QQ号码", "QQ号", "QQ 号码", "QQ 号", "QQ number", "QQ Number", "QQ账号", "QQ帐号", "QQ：", "QQ:"] {
         if let Some((_, rest)) = value.split_once(label) {
             let n = rest.trim_start_matches(|c: char| c.is_whitespace() || c == ':' || c == '：').split(|c: char| !c.is_ascii_digit()).next()?;
@@ -3297,7 +3306,7 @@ unsafe fn probe_account(
     };
     let has_avatar_target = target.is_some();
     let Some(target) = target.or_else(|| profile_card.clone()) else { return fallback(); };
-    if kind == Kind::WeChat && target.CurrentProcessId().ok()? != root.CurrentProcessId().ok()? {
+    if target.CurrentProcessId().ok()? != root.CurrentProcessId().ok()? {
         return None;
     }
     let mut account = target
@@ -5332,6 +5341,10 @@ fn workspace_only_explicit_qq_number_for_hd_avatar() {
     assert_eq!(explicit_qq_number("123456789的头像"), None);
     assert_eq!(explicit_qq_number("昵称123456789"), None);
     assert_eq!(explicit_qq_number("QQ 号 123456789"), Some("123456789"));
+    assert_eq!(explicit_qq_number("QQ 123456789"), Some("123456789"));
+    assert_eq!(explicit_qq_number("Alston\nQQ 123456789"), Some("123456789"));
+    assert_eq!(explicit_qq_number("QQ 123456789昵称"), None);
+    assert_eq!(explicit_qq_number("联系人 QQ 123456789"), None);
     assert_eq!(explicit_qq_number("QQ号码：123456789"), Some("123456789"));
     assert!(qq_number_field("profile uin", ""));
     assert!(!qq_number_field("nickname", "name"));
