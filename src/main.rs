@@ -265,6 +265,12 @@ enum WorkspaceEvent {
     LaunchFinished(Kind, Result<(), String>),
 }
 
+struct PaneMotion {
+    started: Instant,
+    // (stable client id, old rectangle, destination rectangle, leaving)
+    entries: Vec<(u64, RECT, RECT, bool)>,
+}
+
 struct App {
     host: HWND,
     workspace_managed: Vec<Kind>,
@@ -279,6 +285,7 @@ struct App {
     rail_progress: f32,
     swap_progress: f32,
     swap_motion: Option<(Instant, [u64; 2], [RECT; 2])>,
+    pane_motion: Option<PaneMotion>,
     workspace_tx: std::sync::mpsc::Sender<WorkspaceEvent>,
     workspace_rx: std::sync::mpsc::Receiver<WorkspaceEvent>,
     clients: Vec<Client>,
@@ -395,6 +402,7 @@ impl App {
             rail_progress: if settings.collapsed { 0.0 } else { 1.0 },
             swap_progress: 0.0,
             swap_motion: None,
+            pane_motion: None,
             workspace_tx,
             workspace_rx,
             clients: vec![],
@@ -920,6 +928,7 @@ impl App {
             self.rail_progress = if self.settings.collapsed { 0.0 } else { 1.0 };
             self.swap_progress = if self.split_pair.is_some() && self.settings.workspace.split { 1.0 } else { 0.0 };
             self.swap_motion = None;
+            self.pane_motion = None;
             if self.anim_running {
                 KillTimer(self.host, ANIM_TIMER);
                 self.anim_running = false;
@@ -940,9 +949,13 @@ impl App {
         if ui::reduced_motion() {
             self.tile_scales.clear();
             self.text_alpha = 1.0;
+            self.rail_progress = if self.settings.collapsed { 0.0 } else { 1.0 };
+            self.pane_motion = None;
+            self.swap_motion = None;
+            self.swap_progress = if self.split_slots(self.workspace_area()).is_some() {1.0} else {0.0};
             KillTimer(self.host, ANIM_TIMER);
             self.anim_running = false;
-            self.redraw_host();
+            self.layout();
             return;
         }
         let vis = self.visible_indices();
@@ -980,7 +993,15 @@ impl App {
         let moving = self.swap_motion.is_some();
         if self.swap_motion.is_some_and(|(t,_,_)| t.elapsed() >= Duration::from_millis(260)) { self.swap_motion = None; }
         if self.swap_motion.is_some() { active = true; }
-        if moving || (old_rail-self.rail_progress).abs()>0.0001 {
+        let pane_moving = self.pane_motion.is_some();
+        let pane_done = self.pane_motion.as_ref().is_some_and(|m| m.started.elapsed() >= Duration::from_millis(240));
+        if pane_done {
+            self.pane_motion = None;
+            self.layout();
+        } else if pane_moving {
+            active = true;
+        }
+        if pane_moving || moving || (old_rail-self.rail_progress).abs()>0.0001 {
             self.position_clients(self.workspace_area(),true);
             self.invalidate_host();
         }
@@ -1416,6 +1437,7 @@ impl App {
     }
 
     unsafe fn toggle_workspace_split(&mut self) {
+        self.finish_pane_motion();
         self.settings.workspace.split = !self.settings.workspace.split;
         self.split_pair = None;
         self.split_manual = false;
@@ -1426,6 +1448,7 @@ impl App {
     }
 
     unsafe fn swap_workspace(&mut self) {
+        self.finish_pane_motion();
         let Some(slots) = self.split_slots(self.workspace_area()) else { return };
         if self.swap_motion.is_some() { return; }
         let ids = slots.map(|(i,_)| self.clients[i].id);
@@ -1439,14 +1462,72 @@ impl App {
     }
 
     unsafe fn hide_workspace_account(&mut self, id: u64) {
+        self.finish_pane_motion();
+        let before = self.shown_rects(self.workspace_area());
         self.swap_motion = None;
         let remaining = self.split_pair.take().and_then(|pair| pair.into_iter().find(|other| *other != id));
         self.split_manual = false;
         if let Some(i) = self.index_of(id) { self.deactivate_client_to_host(&self.clients[i]); }
         self.active_id = remaining.filter(|other| self.index_of(*other).is_some());
         self.workspace_empty = self.active_id.is_none();
+        self.begin_pane_motion(before);
         self.start_anim();
         self.layout();
+    }
+
+    unsafe fn shown_rects(&self, area: RECT) -> Vec<(u64,RECT)> {
+        if self.workspace_empty { return vec![]; }
+        if let Some(slots)=self.split_slots(area) {
+            return slots.into_iter().map(|(i,r)| (self.clients[i].id,r)).collect();
+        }
+        self.current().filter(|c| c.embedded.is_some() && c.valid() && !c.hidden_by_close())
+            .map(|c| vec![(c.id,area)]).unwrap_or_default()
+    }
+
+    unsafe fn finish_pane_motion(&mut self) {
+        if self.pane_motion.take().is_some() {
+            self.layout();
+        }
+    }
+
+    unsafe fn begin_pane_motion(&mut self, before: Vec<(u64,RECT)>) {
+        if ui::reduced_motion() || self.resizing || IsIconic(self.host)!=0 || IsWindowVisible(self.host)==0 { return; }
+        let area=ui::embed_area(self.host,self.settings.collapsed);
+        let after=self.shown_rects(area);
+        let before_ids:Vec<_>=before.iter().map(|(id,_)| *id).collect();
+        let after_ids:Vec<_>=after.iter().map(|(id,_)| *id).collect();
+        if before_ids.len()==after_ids.len() && before_ids.iter().all(|id| after_ids.contains(id)) { return; }
+        let layout=self.current_layout();
+        let vis=self.visible_indices();
+        let anchor=|id:u64,r:RECT,right:bool| -> RECT {
+            if right {
+                let width=r.right-r.left;
+                return RECT{left:area.right,top:r.top,right:area.right+width,bottom:r.bottom};
+            }
+            let y=vis.iter().position(|&i| self.clients[i].id==id)
+                .and_then(|i| layout.account_rows.get(i))
+                .map(|row| ui::dip_to_px_rect(*row,layout.dpi))
+                .map(|rr| (rr.top+rr.bottom)/2).unwrap_or((r.top+r.bottom)/2);
+            let size=ui::scale(40,layout.dpi);
+            let top=(y-size/2).clamp(area.top,(area.bottom-size).max(area.top));
+            RECT{left:area.left,top,right:area.left+size,bottom:top+size}
+        };
+        let mut entries=Vec::new();
+        for (id,r) in &after {
+            let from=before.iter().find(|(old,_)| old==id).map(|(_,r)| *r)
+                .unwrap_or_else(|| anchor(*id,*r,after.len()==2 && after[1].0==*id));
+            entries.push((*id,from,*r,false));
+        }
+        for (id,r) in &before {
+            if !after_ids.contains(id) {
+                let to=anchor(*id,*r,before.len()==2 && before[1].0==*id);
+                entries.push((*id,*r,to,true));
+            }
+        }
+        if !entries.is_empty() {
+            self.pane_motion=Some(PaneMotion{started:Instant::now(),entries});
+            self.start_anim();
+        }
     }
 
     unsafe fn sync_surfaces(&mut self) -> SyncOutcome {
@@ -1467,7 +1548,7 @@ impl App {
                     match c.sync_surface(self.host, true, true, target) {
                         client::SurfaceSync::Restored => {
                             outcome.restored = true;
-                            if !self.resizing {
+                            if !self.resizing && self.pane_motion.is_none() {
                                 c.place(target, true, true, false, true);
                             }
                         }
@@ -1478,6 +1559,8 @@ impl App {
             }
         }
         for (i, c) in self.clients.iter_mut().enumerate() {
+            // Leave outgoing panes attached until the closing rectangle has finished.
+            if self.pane_motion.as_ref().is_some_and(|m| m.entries.iter().any(|(id,_,_,leaving)| *id==c.id && *leaving)) { continue; }
             if live && active_idx == Some(i) {
                 continue;
             }
@@ -1566,6 +1649,23 @@ impl App {
     unsafe fn position_clients(&mut self, area: RECT, reorder: bool) {
         let visible = self.current().is_some_and(|c| c.embedded.is_some());
         let active_idx = self.active_index();
+        if let Some(motion) = &self.pane_motion {
+            if IsIconic(self.host)!=0 || IsWindowVisible(self.host)==0 { return; }
+            let t=workspace::transition_progress(motion.started.elapsed().as_secs_f32()*1000.0,240.0);
+            let as_area=|r:RECT| workspace::Area{x:r.left,y:r.top,width:r.right-r.left,height:r.bottom-r.top};
+            let mut frames: Vec<_>=motion.entries.iter().filter_map(|(id,a,b,_)| {
+                let i=self.index_of(*id)?;
+                let r=workspace::lerp_area(as_area(*a),as_area(*b),t);
+                Some((i,RECT{left:r.x,top:r.y,right:r.x+r.width,bottom:r.y+r.height}))
+            }).collect();
+            // Never raise an unrelated parked pane. High weight is drawn last/on top.
+            for (i,c) in self.clients.iter().enumerate() {
+                if !frames.iter().any(|(j,_)| *j==i) { c.place(area,false,false,false,false); }
+            }
+            frames.sort_by_key(|(i,_)| std::cmp::Reverse(self.clients[*i].weight()));
+            for (i,r) in frames { self.clients[i].place(r,true,true,false,true); }
+            return;
+        }
         if let Some(mut slots) = self.split_slots(area) {
             if let Some((started,ids,old)) = self.swap_motion {
                 let t = (started.elapsed().as_secs_f32()/0.26).clamp(0.0,1.0);
@@ -1624,6 +1724,7 @@ impl App {
 
     unsafe fn refit_embedded(&mut self) {
         KillTimer(self.host, FIT_TIMER);
+        if self.pane_motion.is_some() { return; }
         if self.resizing || IsIconic(self.host) != 0 || IsWindowVisible(self.host) == 0 {
             return;
         }
@@ -1893,6 +1994,8 @@ impl App {
             self.flush_pending_close_toast();
             return;
         }
+        self.finish_pane_motion();
+        let before = self.shown_rects(self.workspace_area());
         let target_id = self.clients[i].id;
         let prev_idx = self.active_index();
         let same_account = prev_idx == Some(i);
@@ -1932,6 +2035,7 @@ impl App {
         }
         self.active_id = Some(target_id);
         self.focused_id = Some(target_id);
+        if self.clients[i].embedded.is_some() { self.begin_pane_motion(before); }
         if activate && self.clients[i].embedded.is_some() {
             self.clients[i].acknowledge();
             self.tray_flash.acknowledge(self.clients[i].number);
@@ -1943,7 +2047,7 @@ impl App {
                 .embedded
                 .as_ref()
                 .is_none_or(|e| IsWindowVisible(e.pane) != 0 && !self.clients[i].parked());
-        if self.settings.workspace.split {
+        if self.settings.workspace.split || self.pane_motion.is_some() {
             self.deferred_work = None;
             self.layout();
         } else if switching {

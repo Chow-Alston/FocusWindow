@@ -296,3 +296,24 @@ fn workspace_weighted_pairs_include_two_qq_accounts() {
     assert_eq!(weighted_pair((1,2),(2,1)),[2,1]);
     assert_eq!(weighted_pair((1,0),(2,0)),[1,2]);
 }
+
+/// Rectangular pane motion uses smoothstep timing but no curved mesh distortion.
+pub fn transition_progress(elapsed_ms: f32, duration_ms: f32) -> f32 {
+    let t=(elapsed_ms/duration_ms.max(1.0)).clamp(0.0,1.0);
+    t*t*(3.0-2.0*t)
+}
+pub fn lerp_area(a: Area,b: Area,t:f32) -> Area {
+    let t=t.clamp(0.0,1.0);
+    let lerp=|a:i32,b:i32| (a as f32+(b-a) as f32*t).round() as i32;
+    Area{x:lerp(a.x,b.x),y:lerp(a.y,b.y),width:lerp(a.width,b.width).max(1),height:lerp(a.height,b.height).max(1)}
+}
+#[test]
+fn workspace_rectangular_motion_endpoints() {
+    let a=Area{x:80,y:200,width:40,height:40};
+    let b=Area{x:80,y:0,width:800,height:720};
+    assert_eq!(lerp_area(a,b,0.0),a);
+    assert_eq!(lerp_area(a,b,1.0),b);
+    assert_eq!(lerp_area(a,b,0.5),Area{x:80,y:100,width:420,height:380});
+    assert_eq!(transition_progress(120.0,240.0),0.5);
+    assert_eq!(transition_progress(300.0,240.0),1.0);
+}

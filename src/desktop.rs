@@ -213,7 +213,7 @@ impl Default for Settings {
 }
 
 fn is_account_key(key: &str) -> bool {
-    key.starts_with("wechat:account:") || key.starts_with("qq:account:") || key == "chatgpt:account:desktop"
+    key.starts_with("wechat:account:") || key.starts_with("qq:account:") || key.starts_with("qq:uin:") || key == "chatgpt:account:desktop"
 }
 
 fn file() -> io::Result<PathBuf> {
