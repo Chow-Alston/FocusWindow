@@ -2742,6 +2742,8 @@ impl App {
                 avatar_at,
                 known_qq_number,
                 qq_data_root: self.settings.workspace.qq_data_root.clone(),
+                wechat_data_root: self.settings.workspace.wechat_data_root.clone(),
+                confirmed_qq_avatar: if c.kind==Kind::Qq && c.qq_number().is_some(){self.settings.profile_for(c).and_then(|p|p.avatar_path)}else{None},
                 allow_screen: can_sample && (c.embedded.is_none() || (self.active_id == Some(c.id) && !c.parked())),
                 hwnd: c.hwnd as usize,
                 pid: c.pid,
