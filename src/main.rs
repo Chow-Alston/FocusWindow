@@ -267,10 +267,10 @@ enum WorkspaceEvent {
 
 struct PaneMotion {
     started: Instant,
-    // (stable client id, old rectangle, destination rectangle, leaving)
-    entries: Vec<(u64, RECT, RECT, bool)>,
-    morph_ids: Vec<u64>,
-    overlays: HashMap<u64, ui::PaneMorph>,
+    // Stable ID, logical old/new visible rectangles, leaving, reveal from left.
+    entries: Vec<(u64, RECT, RECT, bool, bool)>,
+    rail_from: f32,
+    rail_to: f32,
 }
 
 struct App {
@@ -283,6 +283,7 @@ struct App {
     split_drag: bool,
     split_pair: Option<[u64; 2]>,
     split_manual: bool,
+    split_auto_collapsed: bool,
     workspace_empty: bool,
     rail_progress: f32,
     swap_progress: f32,
@@ -400,6 +401,7 @@ impl App {
             split_drag: false,
             split_pair: None,
             split_manual: false,
+            split_auto_collapsed: false,
             workspace_empty: false,
             rail_progress: if settings.collapsed { 0.0 } else { 1.0 },
             swap_progress: 0.0,
@@ -987,7 +989,7 @@ impl App {
             self.rail_progress = if self.settings.collapsed { 0.0 } else { 1.0 };
             self.swap_progress = if self.split_pair.is_some() && self.settings.workspace.split { 1.0 } else { 0.0 };
             self.swap_motion = None;
-            self.pane_motion = None;
+            self.clear_pane_motion();
             if self.anim_running {
                 KillTimer(self.host, ANIM_TIMER);
                 self.anim_running = false;
@@ -1009,7 +1011,7 @@ impl App {
             self.tile_scales.clear();
             self.text_alpha = 1.0;
             self.rail_progress = if self.settings.collapsed { 0.0 } else { 1.0 };
-            self.pane_motion = None;
+            self.clear_pane_motion();
             self.swap_motion = None;
             self.swap_progress = if self.split_slots(self.workspace_area()).is_some() {1.0} else {0.0};
             KillTimer(self.host, ANIM_TIMER);
@@ -1044,7 +1046,12 @@ impl App {
         let old_rail = self.rail_progress;
         let target_rail = if self.settings.collapsed { 0.0 } else { 1.0 };
         let step = (dt / 0.24).min(1.0);
-        self.rail_progress += (target_rail-self.rail_progress)* (1.0-(1.0-step).powi(3));
+        if let Some(m)=self.pane_motion.as_ref() {
+            let t=workspace::transition_progress(m.started.elapsed().as_secs_f32()*1000.0,workspace::PANE_MOTION_MS as f32);
+            self.rail_progress=m.rail_from+(m.rail_to-m.rail_from)*t;
+        } else {
+            self.rail_progress += (target_rail-self.rail_progress)* (1.0-(1.0-step).powi(3));
+        }
         if (self.rail_progress-target_rail).abs() < 0.003 { self.rail_progress = target_rail; } else { active = true; }
         let target_swap = if self.split_slots(self.workspace_area()).is_some() { 1.0 } else { 0.0 };
         self.swap_progress += (target_swap-self.swap_progress)*(1.0-(1.0-step).powi(3));
@@ -1055,7 +1062,7 @@ impl App {
         let pane_moving = self.pane_motion.is_some();
         let pane_done = self.pane_motion.as_ref().is_some_and(|m| m.started.elapsed() >= Duration::from_millis(workspace::PANE_MOTION_MS));
         if pane_done {
-            self.pane_motion = None;
+            self.clear_pane_motion();
             self.layout();
         } else if pane_moving {
             active = true;
@@ -1499,10 +1506,17 @@ impl App {
 
     unsafe fn toggle_workspace_split(&mut self) {
         self.finish_pane_motion();
+        let before=self.shown_rects(self.workspace_area());
         self.settings.workspace.split = !self.settings.workspace.split;
+        if !self.settings.workspace.split && self.split_auto_collapsed {
+            self.settings.collapsed=false;
+            self.split_auto_collapsed=false;
+            self.text_alpha=0.0;
+        }
         self.split_pair = None;
         self.split_manual = false;
         self.swap_motion = None;
+        self.begin_pane_motion(before);
         self.save();
         self.start_anim();
         self.layout();
@@ -1531,6 +1545,12 @@ impl App {
         if let Some(i) = self.index_of(id) { self.deactivate_client_to_host(&self.clients[i]); }
         self.active_id = remaining.filter(|other| self.index_of(*other).is_some());
         self.workspace_empty = self.active_id.is_none();
+        if self.split_auto_collapsed {
+            self.settings.collapsed=false;
+            self.split_auto_collapsed=false;
+            self.text_alpha=0.0;
+            self.save();
+        }
         self.begin_pane_motion(before);
         self.start_anim();
         self.layout();
@@ -1545,62 +1565,50 @@ impl App {
             .map(|c| vec![(c.id,area)]).unwrap_or_default()
     }
 
+    unsafe fn clear_pane_motion(&mut self) -> bool {
+        if let Some(m)=self.pane_motion.take() {
+            self.rail_progress=m.rail_to;
+            // Region handles are owned by Windows after SetWindowRgn succeeds.
+            // Always remove transient masks, including on reduced-motion changes.
+            for c in &self.clients { c.clear_slide_clip(); }
+            true
+        } else { false }
+    }
+
     unsafe fn finish_pane_motion(&mut self) {
-        if self.pane_motion.take().is_some() {
-            self.layout();
-        }
+        if self.clear_pane_motion() { self.layout(); }
     }
 
     unsafe fn begin_pane_motion(&mut self, before: Vec<(u64,RECT)>) {
         if ui::reduced_motion() || self.resizing || IsIconic(self.host)!=0 || IsWindowVisible(self.host)==0 { return; }
+        let old_area=self.workspace_area();
         let area=ui::embed_area(self.host,self.settings.collapsed);
         let after=self.shown_rects(area);
-        // Native GPU-backed child HWNDs must not be resized through icon-sized rectangles.
-        // An opaque layered morph over a live pane can expose grey/black frames and a
-        // floating oversized avatar while the client renderer rebuilds its surface.
-        // Keep real panes at their final geometry; use the existing ordered native
-        // surface switch below. Rail feedback and explicit split swap remain animated.
-        if before.iter().chain(after.iter()).any(|(id,_)| {
-            self.index_of(*id).is_some_and(|i| self.clients[i].embedded.is_some())
-        }) { return; }
         let before_ids:Vec<_>=before.iter().map(|(id,_)| *id).collect();
         let after_ids:Vec<_>=after.iter().map(|(id,_)| *id).collect();
-        if before_ids.len()==after_ids.len() && before_ids.iter().all(|id| after_ids.contains(id)) { return; }
-        let layout=self.current_layout();
-        let vis=self.visible_indices();
-        let anchor=|id:u64,r:RECT,right:bool| -> RECT {
-            if right {
-                let width=r.right-r.left;
-                return RECT{left:area.right,top:r.top,right:area.right+width,bottom:r.bottom};
-            }
-            let row=vis.iter().position(|&i| self.clients[i].id==id)
-                .and_then(|i| layout.account_rows.get(i));
-            let size=ui::scale(40,layout.dpi);
-            let (x,y)=row.map(|row| {
-                let rr=ui::dip_to_px_rect(*row,layout.dpi);
-                let cx=rr.left+((32.0+4.0*self.rail_progress)*layout.dpi as f32/96.0).round() as i32;
-                (cx-size/2,(rr.top+rr.bottom)/2)
-            }).unwrap_or((area.left,(r.top+r.bottom)/2));
-            let top=(y-size/2).clamp(area.top,(area.bottom-size).max(area.top));
-            RECT{left:x,top,right:x+size,bottom:top+size}
-        };
+        if before_ids==after_ids || (before.len()==2 && after.len()==2) { return; }
+        // A zero-width logical endpoint lies exactly at the gap's right edge
+        // or the right edge of the workspace. Actual pane sizes remain fixed.
+        let endpoint=|r:RECT,x:i32| RECT{left:x,top:r.top,right:x,bottom:r.bottom};
         let mut entries=Vec::new();
-        let mut morph_ids=Vec::new();
         for (id,r) in &after {
-            if !before_ids.contains(id) { morph_ids.push(*id); }
-            let from=before.iter().find(|(old,_)| old==id).map(|(_,r)| *r)
-                .unwrap_or_else(|| anchor(*id,*r,after.len()==2 && after[1].0==*id));
-            entries.push((*id,from,*r,false));
+            let old=before.iter().find(|(old,_)| old==id).map(|(_,r)| *r);
+            let right=after.len()==2 && after[1].0==*id;
+            let from=old.unwrap_or_else(|| endpoint(*r,if right {old_area.right} else {old_area.left}));
+            entries.push((*id,from,*r,false,old.is_none() && !right));
         }
         for (id,r) in &before {
             if !after_ids.contains(id) {
-                morph_ids.push(*id);
-                let to=anchor(*id,*r,before.len()==2 && before[1].0==*id);
-                entries.push((*id,*r,to,true));
+                // When replacing the only pane, push the old pane off the right;
+                // otherwise reverse the edge from which it entered.
+                let right=(before.len()==2 && before[1].0==*id) || (before.len()==1 && after.len()==1);
+                let to=endpoint(*r,if right {area.right} else {area.left});
+                entries.push((*id,*r,to,true,!right));
             }
         }
         if !entries.is_empty() {
-            self.pane_motion=Some(PaneMotion{started:Instant::now(),entries,morph_ids,overlays:HashMap::new()});
+            self.pane_motion=Some(PaneMotion{started:Instant::now(),entries,
+                rail_from:self.rail_progress,rail_to:if self.settings.collapsed {0.0} else {1.0}});
             self.start_anim();
         }
     }
@@ -1611,7 +1619,7 @@ impl App {
             && self.current().is_some_and(|c| c.embedded.is_some());
         let mut outcome = SyncOutcome::default();
         let mut probe_parked = false;
-        let area = self.workspace_area();
+        let area = if self.pane_motion.is_some() { ui::embed_area(self.host,self.settings.collapsed) } else { self.workspace_area() };
         let active_idx = self.active_index();
         let slots = self.split_slots(area);
         // 先迁回并贴合显示活动窗，再停靠其余窗口，避免短暂暴露主窗 DComp 底色或标脏右侧客户区。
@@ -1635,7 +1643,7 @@ impl App {
         }
         for (i, c) in self.clients.iter_mut().enumerate() {
             // Leave outgoing panes attached until the closing rectangle has finished.
-            if self.pane_motion.as_ref().is_some_and(|m| m.entries.iter().any(|(id,_,_,leaving)| *id==c.id && *leaving)) { continue; }
+            if self.pane_motion.as_ref().is_some_and(|m| m.entries.iter().any(|(id,_,_,leaving,_)| *id==c.id && *leaving)) { continue; }
             if live && active_idx == Some(i) {
                 continue;
             }
@@ -1728,33 +1736,16 @@ impl App {
             if IsIconic(self.host)!=0 || IsWindowVisible(self.host)==0 { return; }
             let t=workspace::transition_progress(motion.started.elapsed().as_secs_f32()*1000.0,workspace::PANE_MOTION_MS as f32);
             let as_area=|r:RECT| workspace::Area{x:r.left,y:r.top,width:r.right-r.left,height:r.bottom-r.top};
-            let mut frames: Vec<_>=motion.entries.iter().filter_map(|(id,a,b,leaving)| {
+            let mut frames: Vec<_>=motion.entries.iter().filter_map(|(id,a,b,_,align_right)| {
                 let i=self.index_of(*id)?;
-                let r=workspace::lerp_area(as_area(*a),as_area(*b),t);
-                let reveal=motion.morph_ids.contains(id).then_some(if *leaving {1.0-t} else {t});
-                Some((i,RECT{left:r.x,top:r.y,right:r.x+r.width,bottom:r.y+r.height},reveal))
+                let (pane,clip)=workspace::slide_frame(as_area(*a),as_area(*b),t,as_area(area),*align_right);
+                Some((i,pane,clip))
             }).collect();
-            // Never raise an unrelated parked pane. High weight is drawn last/on top.
             for (i,c) in self.clients.iter().enumerate() {
                 if !frames.iter().any(|(j,_,_)| *j==i) { c.place(area,false,false,false,false); }
             }
             frames.sort_by_key(|(i,_,_)| std::cmp::Reverse(self.clients[*i].weight()));
-            for (i,r,reveal) in frames {
-                let c=&self.clients[i];
-                c.place(r,true,true,false,true);
-                if let (Some(reveal),Some(e))=(reveal,c.embedded.as_ref()) {
-                    if !c.parked() && c.valid() {
-                        if let Some(motion)=self.pane_motion.as_mut() {
-                            if !motion.overlays.contains_key(&c.id) {
-                                if let Some(overlay)=ui::PaneMorph::new(e.pane,ui::ItemView::from(c),self.dark) {
-                                    motion.overlays.insert(c.id,overlay);
-                                }
-                            }
-                            if let Some(overlay)=motion.overlays.get_mut(&c.id) { overlay.show(reveal); }
-                        }
-                    }
-                }
-            }
+            for (i,pane,clip) in frames { self.clients[i].place_slide(pane,clip); }
             return;
         }
         if let Some(mut slots) = self.split_slots(area) {
@@ -2100,12 +2091,12 @@ impl App {
                     if let Some(j) = self.index_of(other_id) {
                         self.split_pair = Some(workspace::weighted_pair((other_id,self.clients[j].weight()),(target_id,self.clients[i].weight())));
                         self.split_manual = false;
-                        // Preserve the user's sidebar state whenever the two panes fit.
-                        // On narrow hosts only, collapse if that actually makes a split possible.
-                        if !self.settings.collapsed && self.split_slots(self.workspace_area()).is_none()
+                        // When entering split, slide the rail and its fixed gap left
+                        // in the same clock as the two panes; restore only an auto-fold.
+                        if before.len()==1 && !self.settings.collapsed
                             && self.split_slots(ui::embed_area(self.host, true)).is_some() {
                             self.settings.collapsed = true;
-                            self.rail_progress = 0.0;
+                            self.split_auto_collapsed = true;
                             self.save();
                         }
                         self.start_anim();
@@ -2282,6 +2273,7 @@ impl App {
     }
 
     unsafe fn toggle_sidebar(&mut self) {
+        self.finish_pane_motion();
         let want_collapsed = !self.settings.collapsed;
         if !want_collapsed && IsZoomed(self.host) == 0 {
             let dpi = GetDpiForWindow(self.host).max(96) as i32;
@@ -2319,6 +2311,7 @@ impl App {
             }
         }
         self.settings.collapsed = want_collapsed;
+        self.split_auto_collapsed = false;
         self.hover_card.hide();
         if !want_collapsed { self.text_alpha = 0.0; }
         self.start_anim();
