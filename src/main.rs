@@ -271,6 +271,7 @@ struct PaneMotion {
     entries: Vec<(u64, RECT, RECT, bool, bool)>,
     rail_from: f32,
     rail_to: f32,
+    progress: f32,
 }
 
 struct App {
@@ -1046,8 +1047,9 @@ impl App {
         let old_rail = self.rail_progress;
         let target_rail = if self.settings.collapsed { 0.0 } else { 1.0 };
         let step = (dt / 0.24).min(1.0);
-        if let Some(m)=self.pane_motion.as_ref() {
+        if let Some(m)=self.pane_motion.as_mut() {
             let t=workspace::transition_progress(m.started.elapsed().as_secs_f32()*1000.0,workspace::PANE_MOTION_MS as f32);
+            m.progress=t;
             self.rail_progress=m.rail_from+(m.rail_to-m.rail_from)*t;
         } else {
             self.rail_progress += (target_rail-self.rail_progress)* (1.0-(1.0-step).powi(3));
@@ -1608,7 +1610,7 @@ impl App {
         }
         if !entries.is_empty() {
             self.pane_motion=Some(PaneMotion{started:Instant::now(),entries,
-                rail_from:self.rail_progress,rail_to:if self.settings.collapsed {0.0} else {1.0}});
+                rail_from:self.rail_progress,rail_to:if self.settings.collapsed {0.0} else {1.0},progress:0.0});
             self.start_anim();
         }
     }
@@ -1734,7 +1736,7 @@ impl App {
         let active_idx = self.active_index();
         if let Some(motion) = &self.pane_motion {
             if IsIconic(self.host)!=0 || IsWindowVisible(self.host)==0 { return; }
-            let t=workspace::transition_progress(motion.started.elapsed().as_secs_f32()*1000.0,workspace::PANE_MOTION_MS as f32);
+            let t=motion.progress;
             let as_area=|r:RECT| workspace::Area{x:r.left,y:r.top,width:r.right-r.left,height:r.bottom-r.top};
             let mut frames: Vec<_>=motion.entries.iter().filter_map(|(id,a,b,_,align_right)| {
                 let i=self.index_of(*id)?;
@@ -4539,11 +4541,13 @@ impl App {
             client::PANE_INPUT => self.handle_pane_input(wp as HWND),
             CLIENT_EVENT => self.client_event(wp as u32, lp as HWND),
             WM_ENTERSIZEMOVE => {
+                self.finish_pane_motion();
                 self.resizing = true;
                 badge::set_paused(true);
                 KillTimer(w, FIT_TIMER);
             }
             WM_SIZE if wp as u32 == SIZE_MINIMIZED => {
+                self.clear_pane_motion();
                 KillTimer(w, FAST_BADGE_TIMER);
                 self.clear_toast();
                 if GetFocus() != w {
@@ -4555,6 +4559,7 @@ impl App {
                 self.taskbar_badge.reapply(w, self.total_unread());
             }
             WM_SIZE if wp as u32 != SIZE_MINIMIZED => {
+                self.clear_pane_motion();
                 KillTimer(w, PARK_TIMER);
                 self.expire_toast_if_due();
                 let restored = self.layout_inner(false);
@@ -4570,6 +4575,7 @@ impl App {
                 return None;
             }
             WM_SHOWWINDOW if wp == 0 => {
+                self.clear_pane_motion();
                 KillTimer(w, FIT_TIMER);
                 KillTimer(w, FAST_BADGE_TIMER);
                 SetTimer(w, PARK_TIMER, 220, None);
@@ -4581,6 +4587,7 @@ impl App {
                 return None;
             }
             WM_DISPLAYCHANGE => {
+                self.clear_pane_motion();
                 RENDER.with(|cell| {
                     if let Ok(mut s) = cell.try_borrow_mut() {
                         if let Some(r) = s.as_mut() {
@@ -4602,6 +4609,7 @@ impl App {
                 self.layout_inner(false);
             }
             WM_DPICHANGED => {
+                self.clear_pane_motion();
                 let r = *(lp as *const RECT);
                 SetWindowPos(
                     w,
