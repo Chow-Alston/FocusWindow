@@ -25,6 +25,7 @@ use windows_sys::{
 
 mod badge;
 mod client;
+mod qq_avatar_cache;
 mod desktop;
 mod dialogs;
 mod notify;
@@ -2724,8 +2725,9 @@ impl App {
             // Verified QQ identities can fetch their source image without a visible window.
             // Retry a verified QQ source image at a bounded cadence if only a small
             // locally sampled thumbnail is available. Do not give up after two tries.
-            let low_res_qq=known_qq_number.is_some() && c.account_avatar.as_ref().is_some_and(|a|a.source_side()<100);
-            if low_res_qq && c.avatar_probe_at.is_none() {
+            // Recheck source images even after an HD match, so avatar changes are detected.
+            let refresh_qq=c.kind==Kind::Qq && (can_sample || known_qq_number.is_some()) && c.account_avatar.is_some();
+            if refresh_qq && c.avatar_probe_at.is_none() {
                 c.avatar_rechecks_left=c.avatar_rechecks_left.max(1);
                 c.avatar_probe_at=Some(now+Duration::from_secs(60));
             }
@@ -2739,6 +2741,7 @@ impl App {
                 id: c.id,
                 avatar_at,
                 known_qq_number,
+                qq_data_root: self.settings.workspace.qq_data_root.clone(),
                 allow_screen: can_sample && (c.embedded.is_none() || (self.active_id == Some(c.id) && !c.parked())),
                 hwnd: c.hwnd as usize,
                 pid: c.pid,
