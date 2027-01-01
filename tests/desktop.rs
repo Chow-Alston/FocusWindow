@@ -9319,11 +9319,45 @@ fn workspace_login_and_split() {
             let b = rect(GetParent(qq_window));
             a.right - a.left + b.right - b.left
         };
+        let no_clip = |w: HWND| {
+            let region=CreateRectRgn(0,0,1,1);
+            assert!(!region.is_null());
+            let result=GetWindowRgn(GetParent(w),region);
+            DeleteObject(region as _);
+            result==0
+        };
+        wait_for("split settled with folded sidebar and no transient regions", || {
+            two_panes(main,qq_window) && send(host,QUERY_STATE,5,0) as i32 == 88*dpi/96
+                && no_clip(main) && no_clip(qq_window)
+        });
+        let click_app = |index:isize| {
+            let pt=hit_pt(host,12,index);
+            assert!(pt>=0);
+            send(host,WM_LBUTTONDOWN,1,pt);
+            send(host,WM_LBUTTONUP,0,pt);
+        };
+        // Remove the higher-weight left pane, restoring the original rail.
+        click_app(0);
+        wait_for("left pane retracts and rail restores", || in_host(host,qq_window)
+            && !two_panes(main,qq_window) && send(host,QUERY_STATE,5,0) as i32 == 216*dpi/96
+            && no_clip(qq_window));
+        // Reveal WeChat from the moving gap, while QQ moves to the right.
+        click_app(0);
+        wait_for("higher-weight left entry settles without masks", || two_panes(main,qq_window)
+            && rect(GetParent(main)).right <= rect(GetParent(qq_window)).left
+            && send(host,QUERY_STATE,5,0) as i32 == 88*dpi/96
+            && no_clip(main) && no_clip(qq_window));
         let width_before = total_width();
         let fold = hit_pt(host, 0, 0);
         send(host, WM_LBUTTONDOWN, 1, fold);
         send(host, WM_LBUTTONUP, 0, fold);
-        wait_for("sidebar collapse resizes both panes", || two_panes(main, qq_window) && total_width() > width_before);
+        wait_for("manual sidebar expansion resizes both panes", || two_panes(main, qq_window) && total_width() < width_before
+            && send(host,QUERY_STATE,5,0) as i32 == 216*dpi/96);
+        let fold = hit_pt(host, 0, 0);
+        send(host, WM_LBUTTONDOWN, 1, fold);
+        send(host, WM_LBUTTONUP, 0, fold);
+        wait_for("manual sidebar collapse resizes both panes", || two_panes(main, qq_window) && total_width() >= width_before
+            && send(host,QUERY_STATE,5,0) as i32 == 88*dpi/96);
         drop(app);
         drop(wx);
         drop(q);
