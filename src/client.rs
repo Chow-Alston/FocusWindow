@@ -1015,7 +1015,10 @@ unsafe fn classify_window_raw(w: HWND, require_visible: bool) -> Option<WindowMa
     let is_qq = !is_wechat
         && class == "Chrome_WidgetWin_1"
         && (style & WS_THICKFRAME != 0)
-        && !FindWindowExW(w, null_mut(), w!("Chrome_RenderWidgetHostHWND"), null()).is_null();
+        && (!FindWindowExW(w, null_mut(), w!("Chrome_RenderWidgetHostHWND"), null()).is_null()
+            // QQ can defer its renderer until restored; require the strict main title.
+            || ((IsIconic(w) != 0 || IsWindowVisible(w) == 0)
+                && window_count(Kind::Qq, w).is_some()));
     if !is_wechat && !is_qq {
         return None;
     }
@@ -1177,11 +1180,11 @@ pub unsafe fn discover_managed(managed: &[Kind], hidden: &[Kind]) -> Vec<Client>
     unsafe extern "system" fn visit(w: HWND, data: LPARAM) -> i32 {
         let search = &mut *(data as *mut Search<'_>);
         let visible = IsWindowVisible(w) != 0;
-        let normal = if visible { window_kind(w) } else {
-            match classify_window_raw(w, false) {
-                Some(WindowMatch::Client(k)) if search.hidden.contains(&k) => Some(k),
-                _ => None,
-            }
+        // Discover minimized/tray-hidden main HWNDs without activating them.
+        // Strict class, title, process identity and explicit attachment policy still apply.
+        let normal = match classify_window_raw(w, false) {
+            Some(WindowMatch::Client(k)) if window_count(k, w).is_some() => Some(k),
+            _ => None,
         };
         let candidate = if !visible && search.hidden.is_empty() { None } else {
             workspace_window_kind(w, false).filter(|k| {
@@ -1207,7 +1210,7 @@ pub unsafe fn discover_managed(managed: &[Kind], hidden: &[Kind]) -> Vec<Client>
                     generation: next_generation(),
                     kind,
                     workspace_candidate: search.managed.contains(&kind) || kind == Kind::ChatGpt,
-                    login_candidate: kind != Kind::ChatGpt && candidate == Some(kind),
+                    login_candidate: kind != Kind::ChatGpt && normal.is_none() && candidate == Some(kind),
                     hwnd: w,
                     pid,
                     start_time,
@@ -1454,7 +1457,7 @@ impl Client {
             && pid == self.pid
             && match &self.embedded {
                 Some(e) => GetParent(self.hwnd) == e.pane,
-                None => (window_kind(self.hwnd) == Some(self.kind) && self.title_count().is_some())
+                None => (classify_window_raw(self.hwnd, false) == Some(WindowMatch::Client(self.kind)) && self.title_count().is_some())
                      || (self.workspace_candidate && (
                          workspace_window_kind(self.hwnd, false) == Some(self.kind)
                          || (classify_window_raw(self.hwnd, false) == Some(WindowMatch::Client(self.kind))
@@ -1559,6 +1562,7 @@ impl Client {
         );
         let orig_parent = GetParent(w);
         let was_visible = IsWindowVisible(w) != 0;
+        let was_minimized = IsIconic(w) != 0;
         let style = GetWindowLongW(w, GWL_STYLE) as u32 & !(WS_MINIMIZE | WS_MAXIMIZE);
         let exstyle = GetWindowLongW(w, GWL_EXSTYLE) as u32;
         let mut saved = Embedded {
@@ -1639,7 +1643,7 @@ impl Client {
         };
         // 保留 WS_MAXIMIZEBOX（无 WS_CAPTION/WS_THICKFRAME 不会绘任何标题栏或边框），
         // 使微信 Qt 与 QQ Chromium 原生支持双击顶部标题栏触发最大化/还原联动。
-        if self.workspace_candidate && was_visible {
+        if IsWindowVisible(w) != 0 && (self.workspace_candidate || was_minimized || !was_visible) {
             ShowWindow(w, SW_HIDE);
         }
         let child = (style
