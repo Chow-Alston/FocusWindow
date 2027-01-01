@@ -4447,6 +4447,7 @@ pub fn account_worker(host: HWND) -> (SyncSender<UiaRequest>, Receiver<AccountRe
                         continue;
                     }
                     let result = probe_account(uia, hwnd_ptr, kind, avatar_at.is_some(), allow_screen);
+                    let fresh_identity=result.as_ref().is_some_and(|(_,_,n)|n.is_some());
                     // A previously verified account can retrieve its source avatar even if
                     // UIA is temporarily unavailable (minimized/hidden/renderer restarting).
                     if let Some((account, avatar, qq_number)) = result.or_else(|| {
@@ -4457,7 +4458,6 @@ pub fn account_worker(host: HWND) -> (SyncSender<UiaRequest>, Receiver<AccountRe
                         let qq_fresh_sample=kind==Kind::Qq && avatar.is_some();
                         let reply = AccountResult { id, avatar_at, hwnd, pid, account, avatar, qq_fresh_sample };
                         if kind==Kind::Qq && avatar_at.is_some() {
-                            let fresh_identity=qq_number.is_some();
                             let number=qq_number.or(known_qq_number);
                             let tx=out_tx.clone();
                             // Local indexing, image decode and network fallback never run on UI/UIA threads.
