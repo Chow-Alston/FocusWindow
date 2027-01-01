@@ -505,6 +505,25 @@ fn app_path_from_registry(exe: &str) -> Option<PathBuf> {
 
 // Resolve redirected Windows Documents via its Shell Folders entry; explicit
 // root and environment overrides cover QQ custom storage locations.
+pub fn wechat_data_roots(configured:Option<&str>)->Vec<PathBuf>{
+    if let Some(path)=configured.filter(|p|!p.trim().is_empty()){return vec![PathBuf::from(path)];}
+    if let Some(path)=std::env::var_os("FOCUSWINDOW_WECHAT_DATA_ROOT"){return vec![PathBuf::from(path)];}
+    let mut parents=Vec::new();
+    unsafe{
+        if let Some(d)=string_value(HKEY_CURRENT_USER,w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Shell Folders"),w!("Personal")){parents.push(PathBuf::from(d));}
+        if let Some(d)=string_value(HKEY_CURRENT_USER,w!("Software\\Tencent\\WeChat"),w!("FileSavePath")){
+            let p=PathBuf::from(d);
+            if p.is_absolute(){parents.push(p);}
+        }
+    }
+    if let Some(home)=std::env::var_os("USERPROFILE"){let p=PathBuf::from(home);parents.push(p.join("Documents"));parents.push(p);}
+    let mut roots=Vec::new();
+    for p in parents {
+        if p.file_name().is_some_and(|n|n.to_string_lossy().eq_ignore_ascii_case("xwechat_files")||n.to_string_lossy().eq_ignore_ascii_case("WeChat Files")){roots.push(p);}
+        else{roots.push(p.join("xwechat_files"));roots.push(p.join("WeChat Files"));}
+    }
+    roots.retain(|p|p.is_absolute()&&p.is_dir());roots.sort();roots.dedup();roots
+}
 pub fn qq_data_roots(configured:Option<&str>)->Vec<PathBuf>{
     if let Some(path)=configured.filter(|p|!p.trim().is_empty()){
         return vec![PathBuf::from(path)];
