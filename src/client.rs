@@ -721,6 +721,8 @@ pub struct Embedded {
     exstyle: u32,
     last_screen_pos: Cell<Option<(i32, i32)>>,
     motion_clipped: Cell<bool>,
+    chatgpt_last_reveal: Cell<Option<Instant>>,
+    chatgpt_reveal_until: Cell<Option<Instant>>,
     // 首次接入后同步状态机：同尺寸再接入时通过真实异步 1px 宽扰动再恢复，
     // 迫使 Chromium/Electron 产生真实不同宽度的 resize 并重建跨进程 DComp/Viz 表面，避免白屏。
     post_attach_sync: Cell<PostAttachSync>,
@@ -1173,6 +1175,10 @@ pub unsafe fn discover_qq_classic_count(embedded_qq_pids: &[u32]) -> usize {
     count_qq_classic_windows(&obs, embedded_qq_pids)
 }
 
+/// Recheck package identity and process creation time, not merely the PID.
+pub unsafe fn chatgpt_process_alive(pid:u32,started:u64)->bool {
+    identity(Kind::ChatGpt,null_mut(),pid).is_some_and(|(_,ts)|ts==started)
+}
 pub unsafe fn discover() -> Vec<Client> { discover_managed(&[], &[]) }
 
 pub unsafe fn discover_managed(managed: &[Kind], hidden: &[Kind]) -> Vec<Client> {
@@ -1186,12 +1192,19 @@ pub unsafe fn discover_managed(managed: &[Kind], hidden: &[Kind]) -> Vec<Client>
             Some(WindowMatch::Client(k)) if window_count(k, w).is_some() => Some(k),
             _ => None,
         };
-        let candidate = if !visible && search.hidden.is_empty() { None } else {
-            workspace_window_kind(w, false).filter(|k| {
-                (visible && *k == Kind::ChatGpt)
-                    || (search.managed.contains(k) && (visible || search.hidden.contains(k)))
-            })
-        };
+        let candidate = workspace_window_kind(w, false).filter(|k| {
+            if *k==Kind::ChatGpt {
+                // A verified official app may have a main window hidden in its tray.
+                // Do not capture arbitrary hidden utility/renderer windows.
+                visible || IsIconic(w)!=0 || (search.managed.contains(k) && {
+                    let title=raw_title(w);
+                    GetWindow(w,GW_OWNER).is_null() && (title.to_ascii_lowercase().contains("chatgpt")
+                        || title.eq_ignore_ascii_case("Codex"))
+                })
+            } else {
+                search.managed.contains(k) && (visible || search.hidden.contains(k))
+            }
+        });
         let kind = normal.or(candidate);
         if let Some(kind) = kind {
             let mut pid = 0;
@@ -1575,6 +1588,8 @@ impl Client {
             exstyle,
             last_screen_pos: Cell::new(None),
             motion_clipped: Cell::new(false),
+            chatgpt_last_reveal: Cell::new(None),
+            chatgpt_reveal_until: Cell::new(None),
             post_attach_sync: Cell::new(if self.kind != Kind::WeChat {
                 PostAttachSync::Pending
             } else {
@@ -2132,6 +2147,8 @@ impl Client {
     // 跨进程 SetParent 后宿主移动、侧栏伸缩或离屏迁回均不会向 WS_CHILD 补发 WM_MOVE，
     // 导致微信(Qt)与 QQ(Electron/Chromium)内部缓存的屏幕坐标失步；按需异步补发真实客户区屏幕坐标。
     pub unsafe fn sync_screen_pos(&self) {
+        // Chromium-based ChatGPT interprets WM_MOVE as child-relative, not a synthetic screen coordinate.
+        if self.kind==Kind::ChatGpt {return;}
         let Some(e) = &self.embedded else { return };
         if e.motion_clipped.get() || self.parked() || !self.valid() || IsHungAppWindow(self.hwnd) != 0 {
             return;
@@ -2172,6 +2189,19 @@ impl Client {
         }
     }
     // 返回 true 表示已对齐并完成同步（或无需重试）；false 表示刚投递异步缩放，需 FIT_TIMER 继续确认。
+    // A genuine tray hide is not a process exit. Try a bounded, asynchronous
+    // reveal only when the user selects the pane or the host just laid it out.
+    pub unsafe fn request_chatgpt_reveal(&self) {
+        if self.kind!=Kind::ChatGpt {return;}
+        if let Some(e)=&self.embedded {
+            e.chatgpt_reveal_until.set(Some(Instant::now()+Duration::from_secs(4)));
+            e.chatgpt_last_reveal.set(None);
+        }
+    }
+    pub unsafe fn chatgpt_waiting_for_content(&self)->bool {
+        self.kind==Kind::ChatGpt && self.embedded.is_some()
+            && GetWindowLongW(self.hwnd,GWL_STYLE) as u32 & WS_VISIBLE==0
+    }
     pub unsafe fn fit_child(&self) -> bool {
         let Some(e) = &self.embedded else {
             return true;
@@ -2191,6 +2221,20 @@ impl Client {
         // 已嵌入 QQ 若已切为经典模式，停止强行拉回嵌入尺寸，交由主循环脱离并引导用户切回效率模式。
         if self.kind == Kind::Qq && self.classic_mode_while_embedded() {
             return true;
+        }
+        if self.kind==Kind::ChatGpt {
+            if IsWindowVisible(e.pane)==0 {return true;}
+            if self.chatgpt_waiting_for_content() {
+                let now=Instant::now();
+                if e.chatgpt_reveal_until.get().is_some_and(|due|now<=due)
+                    && e.chatgpt_last_reveal.get().is_none_or(|t|now.duration_since(t)>=Duration::from_millis(750)) {
+                    e.chatgpt_last_reveal.set(Some(now));
+                    ShowWindowAsync(self.hwnd,SW_SHOWNA);
+                    e.post_attach_sync.set(PostAttachSync::Pending);
+                    return false;
+                }
+                return e.chatgpt_reveal_until.get().is_none_or(|due|now>due);
+            }
         }
         // 兜底：若微信自身清除了 WS_VISIBLE（非覆盖窗路径），宿主可见时异步恢复显示，避免恢复宿主后空白。
         if self.kind == Kind::WeChat
@@ -2320,9 +2364,9 @@ impl Client {
             return Some(ControlAction::Maximize);
         }
         if GetWindowLongW(self.hwnd, GWL_STYLE) as u32 & WS_VISIBLE == 0 {
-            if self.kind == Kind::ChatGpt && GetTickCount64().saturating_sub(e.attached_at) < 5000 {
-                return None;
-            }
+            // Hiding the Chromium shell during navigation or a renderer transition
+            // is not evidence that the app closed. Keep the native HWND attached.
+            if self.kind == Kind::ChatGpt {return None;}
             return Some(ControlAction::Close);
         }
         // 用户按住鼠标左键拖动微信边缘时不抢尺寸，松手后再自动贴合容器。
@@ -2395,7 +2439,7 @@ impl Client {
             return;
         }
         let (width, height) = (area.right - area.left, area.bottom - area.top);
-        if !visible {
+        if !visible || (self.kind==Kind::ChatGpt && !active) {
             if badge::pause_guard_for(self.hwnd as usize, Duration::ZERO).is_drained() {
                 ShowWindow(e.pane, SW_HIDE);
             } else {
@@ -2426,6 +2470,14 @@ impl Client {
         } else {
             0
         };
+        if self.kind==Kind::ChatGpt {
+            let mut previous=RECT::default();
+            let size_changed=GetClientRect(e.pane,&mut previous)==0 || previous.right!=width || previous.bottom!=height;
+            if show_flag!=0 || size_changed {
+                self.request_chatgpt_reveal();
+                e.post_attach_sync.set(PostAttachSync::Pending);
+            }
+        }
         SetWindowPos(
             e.pane,
             if active { HWND_TOP } else { HWND_BOTTOM },
@@ -2607,7 +2659,7 @@ impl Client {
             // Win32 不会给 WS_CHILD 窗口发送 WM_ACTIVATE：异步通知微信主窗口失活，
             // 避免微信 Qt 误以为自身仍在活跃前台而吞掉新消息红点或停止闪烁原生托盘。
             // QQ (Chromium) 带 WS_CHILD 后 IsTopLevelWindow 为 false，避免误发 WA_INACTIVE 干扰其激活态。
-            PostMessageW(self.hwnd, WM_NCACTIVATE, 0, 0);
+            if self.kind!=Kind::ChatGpt {PostMessageW(self.hwnd, WM_NCACTIVATE, 0, 0);}
             if self.kind == Kind::WeChat {
                 PostMessageW(self.hwnd, WM_ACTIVATE, WA_INACTIVE as usize, 0);
             }
@@ -2621,6 +2673,7 @@ impl Client {
         if self.embedded.is_some()
             && GetWindowLongW(self.hwnd, GWL_STYLE) as u32 & WS_VISIBLE == 0
         {
+            if self.kind==Kind::ChatGpt {self.request_chatgpt_reveal();self.fit_child();}
             return;
         }
         self.acknowledge();
@@ -2635,6 +2688,7 @@ impl Client {
             return;
         }
         let focused = self.focus_embedded();
+        if self.kind==Kind::ChatGpt {return;}
         if self.kind != Kind::WeChat {
             // 切忌在 GetFocus() != qq 时发 WM_ACTIVATE(WA_ACTIVE)，否则可能触发 Chromium TSFBridge::client_ 死锁。
             if focused {
