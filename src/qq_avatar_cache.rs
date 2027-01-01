@@ -310,6 +310,88 @@ pub fn local_avatar(roots:Vec<PathBuf>,number:Option<&str>,fresh_identity:bool,r
     Some(image)
 }
 
+ // WeChat uses a separate bounded cache of plain avatar files. No account
+ // database, message directory, credential store or encrypted data is opened.
+fn wechat_dirs(roots:&[PathBuf])->Vec<PathBuf>{
+    let mut out=BTreeSet::new();
+    for root in roots{
+        for account in std::iter::once(root.clone()).chain(subdirs(root)){
+            for rel in ["temp/head_image","head_imgs","head_image","FileStorage/HeadImg"]{
+                let p=account.join(rel);
+                if p.is_dir(){if let Ok(c)=p.canonicalize(){out.insert(c);}}
+            }
+        }
+    }
+    out.into_iter().collect()
+}
+#[derive(Default)]
+struct WechatIndex{
+    roots:Vec<PathBuf>,last:Option<Instant>,complete:bool,
+    entries:BTreeMap<PathBuf,(Stamp,u32,Feature)>,
+}
+fn wechat_files(dirs:&[PathBuf])->Option<BTreeMap<PathBuf,Stamp>>{
+    let mut files=BTreeMap::new();
+    let mut pending:Vec<_>=dirs.iter().cloned().map(|p|(p,0usize)).collect();
+    let mut seen=0usize;
+    while let Some((dir,depth))=pending.pop(){
+        for entry in fs::read_dir(dir).ok()?{
+            let entry=entry.ok()?;seen+=1;
+            if seen>6000{return None;}
+            let ty=entry.file_type().ok()?;
+            if ty.is_dir()&&depth<2{pending.push((entry.path(),depth+1));}
+            else if ty.is_file(){
+                if let Some(st)=stamp(&entry.path()){files.insert(entry.path(),st);}
+            }
+        }
+    }
+    Some(files)
+}
+fn wechat_refresh(index:&mut WechatIndex,roots:Vec<PathBuf>){
+    if index.roots==roots&&index.last.is_some_and(|t|t.elapsed()<Duration::from_secs(120)){return;}
+    index.roots=roots;index.last=Some(Instant::now());index.complete=false;
+    let dirs=wechat_dirs(&index.roots);
+    if dirs.is_empty(){diagnostic("WeChat no avatar directory");return;}
+    let Some(files)=wechat_files(&dirs) else{diagnostic("WeChat avatar scan incomplete");return;};
+    let mut next=BTreeMap::new();
+    for (path,st) in files{
+        if let Some(old)=index.entries.remove(&path).filter(|e|e.0==st){next.insert(path,old);continue;}
+        if let Some((w,h,p))=decode(&path){
+            if w.min(h)>=100&&w.max(h)<=w.min(h)*2 {
+                if let Some(f)=feature(w as usize,h as usize,&p){next.insert(path,(st,w.min(h),f));}
+            }
+        }
+    }
+    index.entries=next;index.complete=true;
+    diagnostic(&format!("WeChat usable avatar images={}",index.entries.len()));
+}
+fn wechat_choose<'a>(r:&Feature,entries:&'a BTreeMap<PathBuf,(Stamp,u32,Feature)>)->Option<&'a PathBuf>{
+    let mut ranked:Vec<_>=entries.iter().map(|(p,(_,side,f))|(p,*side,f,distance(r,f))).collect();
+    ranked.sort_by(|a,b|a.3.total_cmp(&b.3).then_with(||b.1.cmp(&a.1)));
+    let best=ranked.first()?;
+    if best.3>0.065{return None;}
+    // Different crops or visually similar contacts are ambiguous. Identical
+    // feature copies can represent the same image at different resolutions.
+    if ranked.iter().skip(1).any(|c|c.3-best.3<0.035&&distance(c.2,best.2)>0.008){return None;}
+    ranked.iter().filter(|c|c.3<=0.065&&distance(c.2,best.2)<=0.008)
+        .max_by_key(|c|c.1).map(|c|c.0)
+}
+pub fn wechat_avatar(roots:Vec<PathBuf>,reference:(usize,&[u8]))->Option<(u32,u32,Vec<u8>)>{
+    static INDEX:OnceLock<Mutex<WechatIndex>>=OnceLock::new();
+    let f=reference_feature(reference.0,reference.1)?;
+    let mut index=INDEX.get_or_init(||Mutex::new(WechatIndex::default())).lock().ok()?;
+    wechat_refresh(&mut index,roots);
+    if !index.complete{return None;}
+    let path=wechat_choose(&f,&index.entries)?;
+    let (st,_,expected)=index.entries.get(path)?;
+    if stamp(path).as_ref()!=Some(st){return None;}
+    let image=decode(path)?;
+    if stamp(path).as_ref()!=Some(st){return None;}
+    let observed=feature(image.0 as usize,image.1 as usize,&image.2)?;
+    if distance(&observed,expected)>0.015{return None;}
+    diagnostic(&format!("source=wechat_local {}x{}",image.0,image.1));
+    Some(image)
+}
+
 #[cfg(test)]
 mod tests{
     use super::*;
@@ -406,4 +488,16 @@ mod tests{
         assert!(!safe_mapping(&m,&es));assert!(read_image(&path).is_none());
         fs::remove_dir_all(root).unwrap();
     }
+    #[test]fn wechat_native_cache_requires_unambiguous_reference(){
+        let r=feature(32,32,&pic(32,0,true)).unwrap();
+        let st=Stamp{len:1,sec:1,nano:0};
+        let mut e=BTreeMap::new();
+        let f=feature(640,640,&pic(640,0,false)).unwrap();
+        e.insert("a".into(),(st.clone(),640,f.clone()));
+        e.insert("b".into(),(st.clone(),320,f));
+        e.insert("other".into(),(st.clone(),640,feature(640,640,&pic(640,2,false)).unwrap()));
+        assert_eq!(wechat_choose(&r,&e).unwrap(),Path::new("a"));
+        assert!(wechat_choose(&feature(32,32,&pic(32,1,false)).unwrap(),&e).is_none());
+    }
+
 }
