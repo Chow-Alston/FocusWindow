@@ -228,7 +228,10 @@ pub fn local_avatar(roots:Vec<PathBuf>,number:Option<&str>,reference:Option<(usi
     let number=number.filter(|n|(5..=12).contains(&n.len())&&n.bytes().all(|b|b.is_ascii_digit()));
     // A fresh but invalid reference must not silently resurrect a stale mapping.
     let selected=if let Some((side,pixels))=reference {
-        let matched=feature(side,side,pixels).and_then(|f|choose(&f,&cache.disk.entries))
+        // GDI capture exposes BGRX (often zero alpha), unlike decoded cache files.
+        let mut opaque=pixels.to_vec();
+        for p in opaque.chunks_exact_mut(4){p[3]=255;}
+        let matched=feature(side,side,&opaque).and_then(|f|choose(&f,&cache.disk.entries))
             .map(|(p,e)|Mapping{path:p.clone(),stamp:e.stamp.clone(),hash:e.hash.clone()});
         if let Some(n)=number{
             cache.disk.accounts.remove(n);
