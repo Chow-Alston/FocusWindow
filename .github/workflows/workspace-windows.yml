@@ -29,6 +29,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked --bin FocusWindow workspace_weighted_pairs_include_two_qq_accounts
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked --bin FocusWindow workspace_qq_focus_split_is_temporary_and_side_aware
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked --bin FocusWindow workspace_rectangular_motion_endpoints
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked --bin FocusWindow workspace_slide_clips_native_windows_at_moving_rail
@@ -49,23 +51,26 @@ jobs:
       - name: Hash
         shell: pwsh
         run: |
-          $name = "FocusWindow-Workspace-v1.4.0-preview.12.exe"
+          $name = "FocusWindow-Workspace-v1.4.0-preview.13.exe"
           Copy-Item target/release/FocusWindow.exe "target/release/$name"
           $hash = (Get-FileHash "target/release/$name" -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  $name" | Set-Content -Encoding ascii "target/release/$name.sha256"
       - uses: actions/upload-artifact@v4
         with:
-          name: FocusWindow-Workspace-v1.4.0-preview.12-win-x64
+          name: FocusWindow-Workspace-v1.4.0-preview.13-win-x64
           path: |
-            target/release/FocusWindow-Workspace-v1.4.0-preview.12.exe
-            target/release/FocusWindow-Workspace-v1.4.0-preview.12.exe.sha256
+            target/release/FocusWindow-Workspace-v1.4.0-preview.13.exe
+            target/release/FocusWindow-Workspace-v1.4.0-preview.13.exe.sha256
           if-no-files-found: error
       - name: Record packaged executable
         id: packaged
         shell: pwsh
         run: '"ready=true" >> $env:GITHUB_OUTPUT'
       - name: Run isolated native window integration test
-        run: cargo test --locked --test desktop workspace_login_and_split -- --exact --nocapture
+        run: |
+          cargo test --locked --test desktop workspace_login_and_split -- --exact --nocapture
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked --test desktop workspace_two_qq_focus_extremes -- --exact --nocapture
   macos:
     runs-on: macos-15-intel
     timeout-minutes: 30
@@ -76,7 +81,7 @@ jobs:
         run: bash macos/build.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: FocusWindow-Workspace-v1.4.0-preview.12-macos-x64
+          name: FocusWindow-Workspace-v1.4.0-preview.13-macos-x64
           path: |
             macos/dist/*.zip
             macos/dist/*.sha256
