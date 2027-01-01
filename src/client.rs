@@ -4462,6 +4462,8 @@ pub fn account_worker(host: HWND) -> (SyncSender<UiaRequest>, Receiver<AccountRe
                         let qq_fresh_sample=kind==Kind::Qq && avatar.is_some();
                         let reply = AccountResult { id, avatar_at, hwnd, pid, account, avatar, qq_fresh_sample };
                         if kind==Kind::Qq && avatar_at.is_some() {
+                            let identity_changed=qq_number.as_ref().zip(known_qq_number.as_ref()).is_some_and(|(a,b)|a!=b);
+                            let confirmed_qq_avatar=if identity_changed{None}else{confirmed_qq_avatar};
                             let number=qq_number.or(known_qq_number);
                             let tx=out_tx.clone();
                             // Local indexing, image decode and network fallback never run on UI/UIA threads.
@@ -4495,6 +4497,7 @@ pub fn account_worker(host: HWND) -> (SyncSender<UiaRequest>, Receiver<AccountRe
                                         reply.avatar=Some(hd);
                                     }
                                 }
+                                crate::qq_avatar_cache::diagnostic(&format!("WeChat selected {}px",reply.avatar.as_ref().map_or(0,|a|a.side)));
                                 if tx.send(reply).is_ok(){PostMessageW(owner as _,ACCOUNT_READY,0,0);}
                             });
                         } else if out_tx.send(reply).is_ok() {
