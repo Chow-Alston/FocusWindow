@@ -25,6 +25,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked --bin FocusWindow qq_avatar_cache::tests
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked --bin FocusWindow settings_workarea_and_scroll_keep_footer_accessible
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked --bin FocusWindow qq_avatar_variants_and_number_validation
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked --bin FocusWindow workspace_account_avatar_is_default
@@ -55,16 +57,16 @@ jobs:
       - name: Hash
         shell: pwsh
         run: |
-          $name = "FocusWindow-Workspace-v1.4.0-preview.16.exe"
+          $name = "FocusWindow-Workspace-v1.4.0-preview.17.exe"
           Copy-Item target/release/FocusWindow.exe "target/release/$name"
           $hash = (Get-FileHash "target/release/$name" -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  $name" | Set-Content -Encoding ascii "target/release/$name.sha256"
       - uses: actions/upload-artifact@v4
         with:
-          name: FocusWindow-Workspace-v1.4.0-preview.16-win-x64
+          name: FocusWindow-Workspace-v1.4.0-preview.17-win-x64
           path: |
-            target/release/FocusWindow-Workspace-v1.4.0-preview.16.exe
-            target/release/FocusWindow-Workspace-v1.4.0-preview.16.exe.sha256
+            target/release/FocusWindow-Workspace-v1.4.0-preview.17.exe
+            target/release/FocusWindow-Workspace-v1.4.0-preview.17.exe.sha256
           if-no-files-found: error
       - name: Record packaged executable
         id: packaged
@@ -85,7 +87,7 @@ jobs:
         run: bash macos/build.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: FocusWindow-Workspace-v1.4.0-preview.16-macos-x64
+          name: FocusWindow-Workspace-v1.4.0-preview.17-macos-x64
           path: |
             macos/dist/*.zip
             macos/dist/*.sha256
