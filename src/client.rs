@@ -2807,6 +2807,7 @@ pub enum UiaRequest {
         id: u64,
         avatar_at: Option<Instant>,
         known_qq_number: Option<String>,
+        qq_data_root: Option<String>,
         allow_screen: bool,
         hwnd: usize,
         pid: u32,
@@ -3055,6 +3056,16 @@ pub(crate) fn extract_avatar(
 
 impl Avatar {
     pub fn source_side(&self) -> usize { self.side }
+    fn from_source(w:u32,h:u32,raw:Vec<u8>)->Option<Self>{
+        let side=w.min(h) as usize;
+        if side<100 || raw.len()!=w as usize*h as usize*4{return None;}
+        let (ox,oy)=((w as usize-side)/2,(h as usize-side)/2);
+        let mut pixels=Vec::with_capacity(side*side*4);
+        for y in oy..oy+side {let at=(y*w as usize+ox)*4;pixels.extend_from_slice(&raw[at..at+side*4]);}
+        let stored=side.min(1024);
+        if stored<side {pixels=ui::downsample_premul(&pixels,side as u32,side as u32,stored as u32,stored as u32);}
+        Some(Self{side:stored,pixels})
+    }
     pub fn is_achromatic(&self) -> bool {
         if self.side == 0 || self.pixels.len() < self.side * self.side * 4 {
             return true;
@@ -4417,6 +4428,7 @@ pub fn account_worker(host: HWND) -> (SyncSender<UiaRequest>, Receiver<AccountRe
                     id,
                     avatar_at,
                     known_qq_number,
+                    qq_data_root,
                     allow_screen,
                     hwnd,
                     pid,
@@ -4439,19 +4451,23 @@ pub fn account_worker(host: HWND) -> (SyncSender<UiaRequest>, Receiver<AccountRe
                     })
                     {
                         let reply = AccountResult { id, avatar_at, hwnd, pid, account, avatar };
-                        if let Some(number) = qq_number.or(known_qq_number).filter(|_| avatar_at.is_some()) {
-                            let tx = out_tx.clone();
-                            // Network never blocks the UIA worker or another account's local sampling.
+                        if kind==Kind::Qq && avatar_at.is_some() {
+                            let number=qq_number.or(known_qq_number);
+                            let tx=out_tx.clone();
+                            // Local indexing, image decode and network fallback never run on UI/UIA threads.
                             std::thread::spawn(move || {
-                                let mut reply = reply;
-                                if let Some(hd) = qq_hd_avatar(&number) {
-                                    if reply.avatar.as_ref().is_none_or(|local| hd.source_side() > local.source_side()) {
-                                        reply.avatar = Some(hd);
+                                let mut reply=reply;
+                                let roots=desktop::qq_data_roots(qq_data_root.as_deref());
+                                let reference=reply.avatar.as_ref().map(|a|(a.side,a.pixels.as_slice()));
+                                let hd=crate::qq_avatar_cache::local_avatar(roots,number.as_deref(),reference)
+                                    .and_then(|(w,h,p)|Avatar::from_source(w,h,p))
+                                    .or_else(||number.as_deref().and_then(|n|qq_hd_avatar(n)));
+                                if let Some(hd)=hd {
+                                    if reply.avatar.as_ref().is_none_or(|a|hd.source_side()>a.source_side()){
+                                        reply.avatar=Some(hd);
                                     }
                                 }
-                                if tx.send(reply).is_ok() {
-                                    PostMessageW(owner as _, ACCOUNT_READY, 0, 0);
-                                }
+                                if tx.send(reply).is_ok(){PostMessageW(owner as _,ACCOUNT_READY,0,0);}
                             });
                         } else if out_tx.send(reply).is_ok() {
                             PostMessageW(owner as _, ACCOUNT_READY, 0, 0);
