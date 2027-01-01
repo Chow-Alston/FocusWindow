@@ -8,6 +8,23 @@ const INDEX_VERSION:u32=1;
 const LIMIT:f32=0.090;
 const MARGIN:f32=0.032;
 
+// Local-only, bounded diagnostics. Do not log account numbers, paths, hashes, or pixels.
+pub fn diagnostic(message:&str){
+    #[cfg(not(test))] {
+        static LOCK:Mutex<()>=Mutex::new(());
+        let Ok(_guard)=LOCK.lock() else{return};
+        let Some(dir)=std::env::var_os("LOCALAPPDATA").map(PathBuf::from).map(|p|p.join("FocusWindow")) else{return};
+        if fs::create_dir_all(&dir).is_err(){return;}
+        let p=dir.join("qq-avatar-diagnostic.log");
+        if fs::metadata(&p).is_ok_and(|m|m.len()>128*1024){let _=fs::remove_file(&p);}
+        if let Ok(mut f)=fs::OpenOptions::new().create(true).append(true).open(p){
+            let now=std::time::SystemTime::now().duration_since(UNIX_EPOCH).map_or(0,|t|t.as_secs());
+            let _=writeln!(f,"{now} {message}");
+        }
+    }
+    #[cfg(test)] let _=message;
+}
+
 fn resource(name:&str)->Option<(bool,String)> {
     let (prefix,hash)=name.split_once('_')?;
     if !matches!(prefix,"b"|"s") || hash.len()!=32 || !hash.bytes().all(|b|b.is_ascii_hexdigit()) {return None;}
@@ -171,8 +188,9 @@ fn refresh(cache:&mut Cache,roots:Vec<PathBuf>){
     cache.last=Some(Instant::now());
     cache.complete=false;
     let dirs=user_dirs(&cache.roots);
-    let Some(files)=discover_files(&dirs) else{return};
-    if dirs.is_empty(){return;}
+    let Some(files)=discover_files(&dirs) else{diagnostic("scan rejected: unreadable or over file limit");return};
+    if dirs.is_empty(){diagnostic("scan rejected: no QQ avatar/user directory discovered");return;}
+    diagnostic(&format!("scan roots={} avatar_dirs={} files={}",cache.roots.len(),dirs.len(),files.len()));
     let mut next=BTreeMap::new();
     for (path,(big,hash,st)) in files{
         let e=cache.disk.entries.remove(&path).filter(|e|e.stamp==st&&e.hash==hash&&e.big==big&&e.feature.as_ref().is_none_or(Feature::valid))
@@ -185,6 +203,7 @@ fn refresh(cache:&mut Cache,roots:Vec<PathBuf>){
         next.insert(path,e);
     }
     cache.disk.entries=next;
+    diagnostic(&format!("index usable={} hd={}",cache.disk.entries.values().filter(|e|e.feature.is_some()).count(),cache.disk.entries.values().filter(|e|e.big&&e.side>=128&&e.feature.is_some()).count()));
     let entries=&cache.disk.entries;
     cache.disk.accounts.retain(|_,m|entries.get(&m.path).is_some_and(|e|e.big&&e.hash==m.hash&&e.stamp==m.stamp));
     cache.disk.version=INDEX_VERSION;
@@ -216,8 +235,10 @@ fn choose<'a>(reference:&Feature,entries:&'a BTreeMap<PathBuf,Entry>)->Option<(&
     }
     ranked.sort_by(|a,b|a.0.total_cmp(&b.0));
     let (score,chosen)=ranked.first()?;
+    let second=ranked.get(1).map_or(1.0,|(s,_)|*s);
+    diagnostic(&format!("match resources={} best={:.4} runner_up={:.4} hd_available={}",ranked.len(),score,second,chosen.is_some()));
     let (p,e,d)=(*chosen)?;
-    if *score>LIMIT||d>LIMIT||ranked.get(1).is_some_and(|(second,_)|*second-*score<MARGIN||*second-d<MARGIN){return None;}
+    if *score>LIMIT||d>LIMIT||ranked.get(1).is_some_and(|(second,_)|*second-*score<MARGIN||*second-d<MARGIN){diagnostic("match rejected: confidence or ambiguity");return None;}
     Some((p,e))
 }
 fn safe_mapping(m:&Mapping,entries:&BTreeMap<PathBuf,Entry>)->bool{
@@ -233,6 +254,22 @@ pub fn reference_matches(reference:(usize,&[u8]),candidate:(usize,&[u8]))->bool{
     reference_feature(reference.0,reference.1).zip(reference_feature(candidate.0,candidate.1))
         .is_some_and(|(a,b)|distance(&a,&b)<=LIMIT)
 }
+// The user's own previously chosen local image is explicit confirmation, not
+// inferred ownership from an account directory. Only use it with a fresh live
+// avatar sample and a stable account key; never resolve unrelated ambiguous IDs.
+pub fn confirmed_source(path:&Path,reference:(usize,&[u8]))->Option<(u32,u32,Vec<u8>)>{
+    let name=path.file_name()?.to_str()?;
+    let stem=name.strip_suffix(".jpg").or_else(||name.strip_suffix(".jpeg"))
+        .or_else(||name.strip_suffix(".png")).unwrap_or(name);
+    if !resource(stem)?.0 {return None;}
+    let image=decode(path)?;
+    if image.0.min(image.1)<128{return None;}
+    let observed=reference_feature(reference.0,reference.1)?;
+    let source=feature(image.0 as usize,image.1 as usize,&image.2)?;
+    if distance(&observed,&source)>LIMIT{return None;}
+    diagnostic(&format!("source=user_confirmed_native_copy {}x{}",image.0,image.1));
+    Some(image)
+}
 pub fn local_avatar(roots:Vec<PathBuf>,number:Option<&str>,fresh_identity:bool,reference:Option<(usize,&[u8])>)->Option<(u32,u32,Vec<u8>)>{
     static CACHE:OnceLock<Mutex<Cache>>=OnceLock::new();
     let mut cache=CACHE.get_or_init(||Mutex::new(Cache{disk:read_state(),..Default::default()})).lock().ok()?;
@@ -241,6 +278,7 @@ pub fn local_avatar(roots:Vec<PathBuf>,number:Option<&str>,fresh_identity:bool,r
     let number=number.filter(|n|(5..=12).contains(&n.len())&&n.bytes().all(|b|b.is_ascii_digit()));
     // A fresh but invalid reference must not silently resurrect a stale mapping.
     let selected=if let Some((side,pixels))=reference {
+        diagnostic(&format!("reference {}px stable_account={} new_identity={}",side,number.is_some(),fresh_identity));
         // GDI capture exposes BGRX (often zero alpha), unlike decoded cache files.
         let matched=reference_feature(side,pixels).and_then(|f|choose(&f,&cache.disk.entries))
             .map(|(p,e)|Mapping{path:p.clone(),stamp:e.stamp.clone(),hash:e.hash.clone()});
@@ -259,6 +297,7 @@ pub fn local_avatar(roots:Vec<PathBuf>,number:Option<&str>,fresh_identity:bool,r
         }
         matched?
     }else{
+        diagnostic("no fresh window sample; checking previously confirmed mapping");
         cache.disk.accounts.get(number?)?.clone()
     };
     if !safe_mapping(&selected,&cache.disk.entries){return None;}
@@ -267,6 +306,7 @@ pub fn local_avatar(roots:Vec<PathBuf>,number:Option<&str>,fresh_identity:bool,r
     let current=feature(image.0 as usize,image.1 as usize,&image.2)?;
     let indexed=cache.disk.entries.get(&selected.path)?.feature.as_ref()?;
     if distance(&current,indexed)>0.015{return None;}
+    diagnostic(&format!("source=local_cache {}x{}",image.0,image.1));
     Some(image)
 }
 
@@ -332,6 +372,10 @@ mod tests{
         let small=d.join("s_abcdef0123456789abcdef0123456789");
         fs::write(&p,bmp(640,0)).unwrap();fs::write(&small,bmp(96,0)).unwrap();
         let reference=pic(32,0,true);
+        let copy=p.with_extension("jpg");fs::copy(&p,&copy).unwrap();
+        assert_eq!(confirmed_source(&copy,(32,&reference)).unwrap().0,640);
+        assert!(confirmed_source(&copy,(32,&pic(32,2,false))).is_none());
+        fs::remove_file(copy).unwrap();
         let result=local_avatar(vec![root.clone()],Some("100001"),true,Some((32,&reference))).unwrap();
         assert_eq!((result.0,result.1),(640,640));
         assert!(local_avatar(vec![root.clone()],Some("100002"),false,None).is_none());
