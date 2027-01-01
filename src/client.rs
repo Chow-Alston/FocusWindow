@@ -2808,6 +2808,8 @@ pub enum UiaRequest {
         avatar_at: Option<Instant>,
         known_qq_number: Option<String>,
         qq_data_root: Option<String>,
+        wechat_data_root: Option<String>,
+        confirmed_qq_avatar: Option<String>,
         allow_screen: bool,
         hwnd: usize,
         pid: u32,
@@ -4433,6 +4435,8 @@ pub fn account_worker(host: HWND) -> (SyncSender<UiaRequest>, Receiver<AccountRe
                     avatar_at,
                     known_qq_number,
                     qq_data_root,
+                    wechat_data_root,
+                    confirmed_qq_avatar,
                     allow_screen,
                     hwnd,
                     pid,
@@ -4465,13 +4469,29 @@ pub fn account_worker(host: HWND) -> (SyncSender<UiaRequest>, Receiver<AccountRe
                                 let mut reply=reply;
                                 let roots=desktop::qq_data_roots(qq_data_root.as_deref());
                                 let reference=reply.avatar.as_ref().map(|a|(a.side,a.pixels.as_slice()));
-                                let hd=crate::qq_avatar_cache::local_avatar(roots,number.as_deref(),fresh_identity,reference)
+                                let hd=confirmed_qq_avatar.as_deref().zip(reference)
+                                    .and_then(|(path,r)|crate::qq_avatar_cache::confirmed_source(std::path::Path::new(path),r))
+                                    .or_else(||crate::qq_avatar_cache::local_avatar(roots,number.as_deref(),fresh_identity,reference))
                                     .and_then(|(w,h,p)|Avatar::from_source(w,h,p))
                                     .or_else(||number.as_deref().and_then(|n|qq_hd_avatar(n)).filter(|hd| {
                                         reply.avatar.as_ref().is_none_or(|a|a.matches_qq_reference(hd))
-                                    }));
+                                    }).map(|a|{crate::qq_avatar_cache::diagnostic(&format!("source=network {}px",a.side));a}));
+                                crate::qq_avatar_cache::diagnostic(&format!("QQ selected {}px",hd.as_ref().or(reply.avatar.as_ref()).map_or(0,|a|a.side)));
                                 if let Some(hd)=hd {
                                     if reply.avatar.as_ref().is_none_or(|a|hd.source_side()>a.source_side()){
+                                        reply.avatar=Some(hd);
+                                    }
+                                }
+                                if tx.send(reply).is_ok(){PostMessageW(owner as _,ACCOUNT_READY,0,0);}
+                            });
+                        } else if kind==Kind::WeChat && avatar_at.is_some() && reply.avatar.is_some() {
+                            let tx=out_tx.clone();
+                            std::thread::spawn(move || {
+                                let mut reply=reply;
+                                if let Some(a)=reply.avatar.as_ref(){
+                                    let roots=desktop::wechat_data_roots(wechat_data_root.as_deref());
+                                    if let Some(hd)=crate::qq_avatar_cache::wechat_avatar(roots,(a.side,&a.pixels))
+                                        .and_then(|(w,h,p)|Avatar::from_source(w,h,p)).filter(|hd|hd.side>a.side){
                                         reply.avatar=Some(hd);
                                     }
                                 }
