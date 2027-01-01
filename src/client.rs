@@ -720,6 +720,7 @@ pub struct Embedded {
     style: u32,
     exstyle: u32,
     last_screen_pos: Cell<Option<(i32, i32)>>,
+    motion_clipped: Cell<bool>,
     // 首次接入后同步状态机：同尺寸再接入时通过真实异步 1px 宽扰动再恢复，
     // 迫使 Chromium/Electron 产生真实不同宽度的 resize 并重建跨进程 DComp/Viz 表面，避免白屏。
     post_attach_sync: Cell<PostAttachSync>,
@@ -1587,6 +1588,7 @@ impl Client {
             style,
             exstyle,
             last_screen_pos: Cell::new(None),
+            motion_clipped: Cell::new(false),
             post_attach_sync: Cell::new(if self.kind != Kind::WeChat {
                 PostAttachSync::Pending
             } else {
@@ -2357,6 +2359,33 @@ impl Client {
         }
         None
     }
+    /// Limit a full-size pane to its visible portion; never resize a native child to an icon.
+    pub unsafe fn place_slide(&self, pane: workspace::Area, clip: workspace::Area) {
+        let Some(e) = &self.embedded else { return };
+        if e.hidden_by_close || self.parked() || !self.valid() { return; }
+        self.sync_close_overlay(false);
+        self.sync_edge_overlay(false,false);
+        let region = CreateRectRgn(clip.x,clip.y,clip.x+clip.width,clip.y+clip.height);
+        if region.is_null() || SetWindowRgn(e.pane,region,1)==0 {
+            if !region.is_null() { DeleteObject(region as _); }
+            SetWindowPos(e.pane,null_mut(),0,0,0,0,SWP_HIDEWINDOW|SWP_NOACTIVATE|SWP_NOMOVE|SWP_NOSIZE|SWP_NOZORDER);
+            return;
+        }
+        e.motion_clipped.set(true);
+        SetWindowPos(e.pane,HWND_TOP,pane.x,pane.y,pane.width,pane.height,
+            SWP_NOACTIVATE|SWP_SHOWWINDOW|SWP_NOCOPYBITS);
+        // The buffer dimensions are constant throughout this animation; only its origin and region change.
+        self.fit_child();
+    }
+
+    pub unsafe fn clear_slide_clip(&self) {
+        if let Some(e)=&self.embedded {
+            if e.motion_clipped.get() && SetWindowRgn(e.pane,null_mut(),1)!=0 {
+                e.motion_clipped.set(false);
+            }
+        }
+    }
+
     pub unsafe fn place(
         &self,
         area: RECT,
@@ -2366,6 +2395,7 @@ impl Client {
         reorder: bool,
     ) {
         let Some(e) = &self.embedded else { return };
+        self.clear_slide_clip();
         if e.hidden_by_close || self.parked() || !self.valid() {
             self.sync_close_overlay(false);
             self.sync_edge_overlay(false, false);
