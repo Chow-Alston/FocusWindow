@@ -214,6 +214,33 @@ fn workspace_qq_focus_split_is_temporary_and_side_aware() {
     }
 }
 
+pub const FOCUS_DIVIDER_MS:u64=260;
+pub fn focus_divider_frame(from:u8,to:u8,elapsed_ms:f32)->u8 {
+    let t=(elapsed_ms/FOCUS_DIVIDER_MS as f32).clamp(0.0,1.0);
+    let t=t*t*(3.0-2.0*t);
+    (from as f32+(to as f32-from as f32)*t).round() as u8
+}
+
+#[test]
+fn workspace_focus_divider_motion_is_monotone_and_reversible() {
+    let area=Area{x:88,y:0,width:1500,height:760};
+    let mut prev=10;
+    for ms in 0..=FOCUS_DIVIDER_MS {
+        let p=focus_divider_frame(10,90,ms as f32);
+        assert!(p>=prev);
+        assert!((p as i32-focus_divider_frame(90,10,(FOCUS_DIVIDER_MS-ms) as f32) as i32).abs()<=1);
+        let [l,r]=horizontal_split(area,p,8,360).unwrap();
+        assert_eq!(r.x-l.x-l.width,8);
+        assert_eq!(r.x+r.width,area.x+area.width);
+        assert!(l.width>=360&&r.width>=360);
+        prev=p;
+    }
+    assert_eq!(prev,90);
+    assert_eq!(focus_divider_frame(90,37,260.0),37);
+    let current=focus_divider_frame(10,90,100.0);
+    assert_eq!(focus_divider_frame(current,10,0.0),current);
+}
+
 pub fn horizontal_split(area: Area, percent: u8, gap: i32, min_width: i32) -> Option<[Area; 2]> {
     let gap = gap.max(0);
     let min_width = min_width.max(1);
