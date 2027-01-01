@@ -3180,7 +3180,7 @@ unsafe fn wechat_visible_avatar(hwnd: HWND, allow_screen: bool) -> Option<Avatar
         windows::Win32::Foundation::RECT { left: pt.x, top: pt.y, right: pt.x+side, bottom: pt.y+side }, true)
 }
 fn explicit_qq_number(value: &str) -> Option<&str> {
-    for label in ["QQ号码", "QQ号", "QQ 号码", "QQ 号", "QQ number", "QQ Number", "QQ账号", "QQ帐号", "QQ账号", "QQ：", "QQ:"] {
+    for label in ["QQ号码", "QQ号", "QQ 号码", "QQ 号", "QQ number", "QQ Number", "QQ账号", "QQ帐号", "QQ：", "QQ:"] {
         if let Some((_, rest)) = value.split_once(label) {
             let n = rest.trim_start_matches(|c: char| c.is_whitespace() || c == ':' || c == '：').split(|c: char| !c.is_ascii_digit()).next()?;
             if (5..=12).contains(&n.len()) { return Some(n); }
@@ -3245,12 +3245,19 @@ unsafe fn probe_account(
         cond.ok()
             .and_then(|c| el.FindFirst(TreeScope_Descendants, &c).ok())
     };
+    let profile_card = if kind == Kind::Qq {
+        ["user-profile-card topbar-profile", "topbar-profile user-profile-card", "topbar-profile"]
+            .into_iter().find_map(|name| find_by_class(&root, name))
+    } else { None };
     let target = match kind {
         Kind::ChatGpt => return None,
         Kind::WeChat => ["mmui::ContactHeadView", "mmui::AvatarView", "mmui::HeadView"]
             .into_iter().find_map(|name| find_by_class(&root, name)),
-        Kind::Qq => find_by_class(&root, "avatar user-avatar user-avatar--clip").or_else(|| {
-            let card = find_by_class(&root, "user-profile-card topbar-profile")?;
+        Kind::Qq => profile_card.as_ref().and_then(|card| {
+            ["avatar user-avatar user-avatar--clip", "user-avatar user-avatar--clip", "avatar-span"]
+                .into_iter().find_map(|name| find_by_class(card, name))
+        }).or_else(|| find_by_class(&root, "avatar user-avatar user-avatar--clip")).or_else(|| {
+            let card = profile_card.as_ref()?;
             let val = variant_i4(UIA_ButtonControlTypeId.0);
             let cond = uia
                 .CreatePropertyCondition(UIA_ControlTypePropertyId, &val)
@@ -3258,7 +3265,8 @@ unsafe fn probe_account(
             card.FindFirst(TreeScope_Descendants, &cond).ok()
         }),
     };
-    let Some(target) = target else { return fallback(); };
+    let has_avatar_target = target.is_some();
+    let Some(target) = target.or_else(|| profile_card.clone()) else { return fallback(); };
     if kind == Kind::WeChat && target.CurrentProcessId().ok()? != root.CurrentProcessId().ok()? {
         return None;
     }
@@ -3270,7 +3278,9 @@ unsafe fn probe_account(
         return Some((account, None, None));
     }
     // QQ 优先定位头像容器内的纯图像子元素，避开外层容器角落的状态图标；微信直接取 ContactHeadView。
-    let avatar_rect = if kind == Kind::Qq {
+    let avatar_rect = if kind == Kind::Qq && !has_avatar_target {
+        None
+    } else if kind == Kind::Qq {
         let img_el = find_by_class(&target, "avatar-span").or_else(|| {
             let val = variant_i4(UIA_ImageControlTypeId.0);
             let cond = uia
@@ -3291,8 +3301,7 @@ unsafe fn probe_account(
         let mut numbers = Vec::<String>::new();
         // Inspect only the own profile card and its own avatar, never contacts or chat rows.
         let mut nodes = vec![target.clone()];
-        if let Some(card) = find_by_class(&root, "user-profile-card topbar-profile")
-            .or_else(|| find_by_class(&root, "topbar-profile user-profile-card")) {
+        if let Some(card) = profile_card {
             // Only traverse the current user profile subtree, not the conversation/contact tree.
             if let Ok(cond) = uia.CreateTrueCondition() {
                 if let Ok(all) = card.FindAll(TreeScope_Descendants, &cond) {
