@@ -1576,15 +1576,28 @@ impl App {
     unsafe fn clear_pane_motion(&mut self) -> bool {
         if let Some(m)=self.pane_motion.take() {
             self.rail_progress=m.rail_to;
-            // Region handles are owned by Windows after SetWindowRgn succeeds.
-            // Always remove transient masks, including on reduced-motion changes.
-            for c in &self.clients { c.clear_slide_clip(); }
+            // Settle the actual native rectangles before removing their masks.
+            // Outgoing windows must be hidden before clearing the region.
+            let area=self.workspace_area();
+            let targets=self.shown_rects(area);
+            let live=IsWindowVisible(self.host)!=0 && IsIconic(self.host)==0;
+            for (id,_,_,_,_) in m.entries {
+                if let Some(i)=self.index_of(id) {
+                    let c=&self.clients[i];
+                    if let Some((_,r))=targets.iter().find(|(key,_)|*key==id) {
+                        c.place(*r,true,live,false,true);
+                    } else {
+                        c.place(area,false,false,false,false);
+                    }
+                }
+            }
             true
         } else { false }
     }
 
     unsafe fn finish_pane_motion(&mut self) {
-        if self.clear_pane_motion() { self.layout(); }
+        let swapped=self.swap_motion.take().is_some();
+        if self.clear_pane_motion() || swapped { self.layout(); }
     }
 
     unsafe fn begin_pane_motion(&mut self, before: Vec<(u64,RECT)>) {
@@ -1746,7 +1759,7 @@ impl App {
             let as_area=|r:RECT| workspace::Area{x:r.left,y:r.top,width:r.right-r.left,height:r.bottom-r.top};
             let mut frames: Vec<_>=motion.entries.iter().filter_map(|(id,a,b,_,align_right)| {
                 let i=self.index_of(*id)?;
-                let (pane,clip)=workspace::slide_frame(as_area(*a),as_area(*b),t,as_area(area),*align_right);
+                let (pane,clip)=workspace::bounded_slide_frame(as_area(*a),as_area(*b),t,as_area(area),*align_right);
                 Some((i,pane,clip))
             }).collect();
             for (i,c) in self.clients.iter().enumerate() {
@@ -2489,16 +2502,17 @@ impl App {
         let mut changed = self.clients.len() != n;
         let mut added = 0usize;
         let hidden: Vec<_> = self.workspace_pending.iter().map(|(kind, _)| *kind).collect();
-        self.duplicate_qq.retain(|(hwnd,pid,_),_| {
+        self.duplicate_qq.retain(|(hwnd,pid,_),number| {
             let mut current=0;
             GetWindowThreadProcessId(*hwnd as HWND,&mut current)!=0 && current==*pid
+                && self.clients.iter().any(|c|c.qq_number()==Some(number.as_str()) && c.valid())
         });
         let mut discovered=client::discover_managed(&self.workspace_managed,&hidden);
         // Real displayed main windows win over unverified hidden candidates in the same process.
         discovered.sort_by_key(|c| (c.login_candidate,IsWindowVisible(c.hwnd)==0,IsIconic(c.hwnd)!=0));
         for mut c in discovered {
             if self.duplicate_qq.contains_key(&(c.hwnd as usize,c.pid,c.start_time)) { continue; }
-            if c.kind==Kind::Qq && !c.login_candidate && IsWindowVisible(c.hwnd)==0 && IsIconic(c.hwnd)==0
+            if c.kind==Kind::Qq && IsWindowVisible(c.hwnd)==0 && IsIconic(c.hwnd)==0
                 && self.clients.iter().any(|old| old.kind==Kind::Qq && old.pid==c.pid && old.start_time==c.start_time
                     && !old.login_candidate && old.valid() && (old.embedded.is_some() || IsWindowVisible(old.hwnd)!=0)) { continue; }
             if self.clients.iter().any(|old| old.hwnd == c.hwnd) {
@@ -2602,6 +2616,13 @@ impl App {
                     && self.qq_identity_due.get(&c.id).is_none_or(|due|now>=*due)
             } else { c.account.is_none() && c.account_probes<8 };
             // Verified QQ identities can fetch their source image without a visible window.
+            // Retry a verified QQ source image at a bounded cadence if only a small
+            // locally sampled thumbnail is available. Do not give up after two tries.
+            let low_res_qq=known_qq_number.is_some() && c.account_avatar.as_ref().is_some_and(|a|a.source_side()<100);
+            if low_res_qq && c.avatar_probe_at.is_none() {
+                c.avatar_rechecks_left=c.avatar_rechecks_left.max(1);
+                c.avatar_probe_at=Some(now+Duration::from_secs(60));
+            }
             let need_avatar = (can_sample || known_qq_number.is_some()) && prepare_avatar_probe(c, now);
             if !need_account && !need_avatar {
                 continue;
