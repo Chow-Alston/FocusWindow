@@ -2831,6 +2831,7 @@ pub struct AccountResult {
     pub pid: u32,
     pub account: Option<String>,
     pub avatar: Option<Avatar>,
+    pub qq_fresh_sample: bool,
 }
 
 impl AccountResult {
@@ -3056,6 +3057,9 @@ pub(crate) fn extract_avatar(
 
 impl Avatar {
     pub fn source_side(&self) -> usize { self.side }
+    pub fn matches_qq_reference(&self, other:&Self)->bool {
+        crate::qq_avatar_cache::reference_matches((self.side,&self.pixels),(other.side,&other.pixels))
+    }
     fn from_source(w:u32,h:u32,raw:Vec<u8>)->Option<Self>{
         let side=w.min(h) as usize;
         if side<100 || raw.len()!=w as usize*h as usize*4{return None;}
@@ -4450,8 +4454,10 @@ pub fn account_worker(host: HWND) -> (SyncSender<UiaRequest>, Receiver<AccountRe
                             .then(|| (None, None, known_qq_number.clone()))
                     })
                     {
-                        let reply = AccountResult { id, avatar_at, hwnd, pid, account, avatar };
+                        let qq_fresh_sample=kind==Kind::Qq && avatar.is_some();
+                        let reply = AccountResult { id, avatar_at, hwnd, pid, account, avatar, qq_fresh_sample };
                         if kind==Kind::Qq && avatar_at.is_some() {
+                            let fresh_identity=qq_number.is_some();
                             let number=qq_number.or(known_qq_number);
                             let tx=out_tx.clone();
                             // Local indexing, image decode and network fallback never run on UI/UIA threads.
@@ -4459,9 +4465,11 @@ pub fn account_worker(host: HWND) -> (SyncSender<UiaRequest>, Receiver<AccountRe
                                 let mut reply=reply;
                                 let roots=desktop::qq_data_roots(qq_data_root.as_deref());
                                 let reference=reply.avatar.as_ref().map(|a|(a.side,a.pixels.as_slice()));
-                                let hd=crate::qq_avatar_cache::local_avatar(roots,number.as_deref(),reference)
+                                let hd=crate::qq_avatar_cache::local_avatar(roots,number.as_deref(),fresh_identity,reference)
                                     .and_then(|(w,h,p)|Avatar::from_source(w,h,p))
-                                    .or_else(||number.as_deref().and_then(|n|qq_hd_avatar(n)));
+                                    .or_else(||number.as_deref().and_then(|n|qq_hd_avatar(n)).filter(|hd| {
+                                        reply.avatar.as_ref().is_none_or(|a|a.matches_qq_reference(hd))
+                                    }));
                                 if let Some(hd)=hd {
                                     if reply.avatar.as_ref().is_none_or(|a|hd.source_side()>a.source_side()){
                                         reply.avatar=Some(hd);
