@@ -1489,9 +1489,14 @@ impl Client {
             let child=(style & !(WS_POPUP|WS_CAPTION|WS_THICKFRAME|WS_SYSMENU|WS_MINIMIZEBOX|WS_BORDER|WS_DLGFRAME|WS_MINIMIZE|WS_MAXIMIZE))
                 | WS_CHILD | WS_MAXIMIZEBOX;
             let ex=GetWindowLongW(w,GWL_EXSTYLE) as u32;
-            if !set_style(w,GWL_STYLE,child) || !set_style(w,GWL_EXSTYLE,ex & !(WS_EX_APPWINDOW|WS_EX_WINDOWEDGE|WS_EX_CLIENTEDGE|WS_EX_DLGMODALFRAME|WS_EX_STATICEDGE)) {return false;}
+            let old_parent=GetParent(w);
+            if !set_style(w,GWL_STYLE,child) || !set_style(w,GWL_EXSTYLE,ex & !(WS_EX_APPWINDOW|WS_EX_WINDOWEDGE|WS_EX_CLIENTEDGE|WS_EX_DLGMODALFRAME|WS_EX_STATICEDGE)) {
+                set_style(w,GWL_STYLE,style);set_style(w,GWL_EXSTYLE,ex);return false;
+            }
             SetParent(w,e.pane);
-            if GetAncestor(w,GA_PARENT)!=e.pane || GetWindowLongW(w,GWL_STYLE) as u32 & WS_CHILD==0 {return false;}
+            if GetAncestor(w,GA_PARENT)!=e.pane || GetWindowLongW(w,GWL_STYLE) as u32 & WS_CHILD==0 {
+                SetParent(w,old_parent);set_style(w,GWL_STYLE,style);set_style(w,GWL_EXSTYLE,ex);return false;
+            }
             SetWindowPos(w,null_mut(),0,0,0,0,SWP_FRAMECHANGED|SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE|SWP_ASYNCWINDOWPOS);
             e.chatgpt_fit_request.set(None);
             e.post_attach_sync.set(PostAttachSync::None);
