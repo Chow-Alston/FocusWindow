@@ -4244,6 +4244,8 @@ impl App {
                             .unwrap_or(0)
                     }),
                     9 => self.qq_classic_count as isize,
+                    11 => self.effective_split_percent() as isize,
+                    12 => self.settings.workspace.split_percent as isize,
                     10 => RENDER.with(|c| {
                         c.try_borrow()
                             .ok()
