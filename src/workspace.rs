@@ -318,6 +318,61 @@ fn workspace_rectangular_motion_endpoints() {
     assert_eq!(transition_progress(300.0,240.0),1.0);
 }
 
+/// Compute a fixed-size native pane and its visible rectangle. Zero-width
+/// endpoints represent a window fully outside the workspace, not a 1px HWND.
+pub fn slide_frame(from: Area, to: Area, t: f32, workspace: Area, align_right: bool) -> (Area, Area) {
+    let t = t.clamp(0.0, 1.0);
+    let lerp = |a:i32,b:i32| (a as f32+(b-a) as f32*t).round() as i32;
+    let left = lerp(from.x, to.x);
+    let right = lerp(from.x+from.width, to.x+to.width);
+    let top = lerp(from.y, to.y);
+    let bottom = lerp(from.y+from.height, to.y+to.height);
+    let width = from.width.max(to.width).max(1);
+    let height = from.height.max(to.height).max(1);
+    let pane = Area { x: if align_right { right-width } else { left }, y:top,width,height };
+    let x = left.max(workspace.x).max(pane.x);
+    let y = top.max(workspace.y).max(pane.y);
+    let r = right.min(workspace.x+workspace.width).min(pane.x+pane.width);
+    let b = bottom.min(workspace.y+workspace.height).min(pane.y+pane.height);
+    let clip = Area { x:(x-pane.x).clamp(0,width),y:(y-pane.y).clamp(0,height),
+        width:(r-x).max(0),height:(b-y).max(0) };
+    (pane,clip)
+}
+
+#[test]
+fn workspace_slide_clips_native_windows_at_moving_rail() {
+    let from=Area{x:216,y:0,width:0,height:760};
+    let to=Area{x:88,y:0,width:650,height:760};
+    for i in 0..=10 {
+        let t=i as f32/10.0;
+        let rail=(216.0-128.0*t).round() as i32;
+        let work=Area{x:rail,y:0,width:1400-rail,height:760};
+        let (pane,clip)=slide_frame(from,to,t,work,true);
+        assert_eq!(pane.width,650);
+        assert_eq!(pane.height,760);
+        assert_eq!(pane.x+clip.x,rail);
+        assert!(pane.x+clip.x+clip.width<=1400);
+        let (back,back_clip)=slide_frame(to,from,1.0-t,work,true);
+        assert_eq!((pane,clip),(back,back_clip));
+    }
+    let (pane,clip)=slide_frame(from,to,0.0,Area{x:216,y:0,width:1184,height:760},true);
+    assert_eq!(clip.width,0);
+    assert_eq!(pane.x+pane.width,216);
+    let (pane,clip)=slide_frame(from,to,1.0,Area{x:88,y:0,width:1312,height:760},true);
+    assert_eq!(pane,to);
+    assert_eq!(clip.width,650);
+    let old=Area{x:216,y:0,width:1184,height:760};
+    let retained=Area{x:746,y:0,width:654,height:760};
+    let (left,lc)=slide_frame(from,to,0.5,Area{x:152,y:0,width:1248,height:760},true);
+    let (right,rc)=slide_frame(old,retained,0.5,Area{x:152,y:0,width:1248,height:760},false);
+    assert!(left.x+lc.x+lc.width <= right.x+rc.x);
+    assert_eq!(right.width,old.width);
+    let right_from=Area{x:1400,y:0,width:0,height:760};
+    let (right,rc)=slide_frame(right_from,retained,0.5,Area{x:152,y:0,width:1248,height:760},false);
+    assert_eq!(right.width,654);
+    assert_eq!(right.x+rc.x+rc.width,1400);
+}
+
 pub const PANE_MOTION_MS: u64 = 300;
 /// Reveal the live pane early, with no abrupt switch between the icon and application.
 pub fn icon_morph_alpha(reveal: f32) -> u8 {
