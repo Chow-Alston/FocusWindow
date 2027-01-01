@@ -3229,12 +3229,13 @@ fn qq_number_field(class: &str, automation_id: &str) -> bool {
     ["uin", "qq-number", "qq_number", "qq-uin", "qq-uin-value", "account-number", "account-uin", "qqnumber"].iter().any(|key| id == *key || class.split_whitespace().any(|part| part == *key))
 }
 unsafe fn qq_hd_avatar(number: &str) -> Option<Avatar> {
-    let mut best: Option<((u32, usize), Avatar)> = None;
-    for bytes in updater::qq_avatar_candidates(number) {
+    let mut best: Option<((bool,u32,usize), Avatar)> = None;
+    for (variant,bytes) in updater::qq_avatar_candidates(number) {
         let Some((w, h, raw)) = ui::decode_png_premul(&bytes) else { continue };
         if w.min(h) < 100 { continue; }
         let side = w.min(h) as usize;
-        let rank = (side as u32, bytes.len());
+        // Prefer the original-size endpoint (s=0), not a CDN-upscaled substitute.
+        let rank = (variant==0 && side>=128,side as u32,bytes.len());
         if best.as_ref().is_some_and(|(score, _)| *score >= rank) { continue; }
         let (ox, oy) = ((w as usize-side)/2, (h as usize-side)/2);
         let mut pixels = Vec::with_capacity(side*side*4);
@@ -3286,10 +3287,10 @@ unsafe fn probe_account(
                 // A personal profile, not a contact card: both explicit own-profile
                 // controls must appear within this bounded subtree.
                 if node.CurrentProcessId().ok()!=root.CurrentProcessId().ok() {return None;}
+                if uia.CompareElements(&node,&root).ok().is_some_and(|same|same.as_bool()) {break;}
                 if find_by_str_prop(uia,&node,UIA_NamePropertyId,"查看我的QQ空间").is_some() {
                     return Some(node);
                 }
-                if uia.CompareElements(&node,&root).ok().is_some_and(|same|same.as_bool()) {break;}
             }
             None
         });
