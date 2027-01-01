@@ -335,6 +335,8 @@ struct App {
     badge_rx: std::sync::mpsc::Receiver<badge::SampleResult>,
     account_tx: std::sync::mpsc::SyncSender<client::UiaRequest>,
     account_rx: std::sync::mpsc::Receiver<client::AccountResult>,
+    qq_identity_due: HashMap<u64,Instant>,
+    duplicate_qq: HashMap<(usize,u32,u64),String>,
     control_guard: Option<Instant>,
     client_drag: Option<ClientDrag>,
     last_pane_click: Option<(HWND, POINT, u64)>,
@@ -457,6 +459,8 @@ impl App {
             badge_rx,
             account_tx,
             account_rx,
+            qq_identity_due: HashMap::new(),
+            duplicate_qq: HashMap::new(),
             control_guard: None,
             client_drag: None,
             last_pane_click: None,
@@ -1065,7 +1069,9 @@ impl App {
         let pane_done = self.pane_motion.as_ref().is_some_and(|m| m.started.elapsed() >= Duration::from_millis(workspace::PANE_MOTION_MS));
         if pane_done {
             self.clear_pane_motion();
+            self.control_guard=Some(Instant::now());
             self.layout();
+            self.focus_current_client(false);
         } else if pane_moving {
             active = true;
         }
@@ -1808,7 +1814,7 @@ impl App {
 
     unsafe fn refit_embedded(&mut self) {
         KillTimer(self.host, FIT_TIMER);
-        if self.pane_motion.is_some() { return; }
+        if self.pane_motion.is_some() || self.swap_motion.is_some() { return; }
         if self.resizing || IsIconic(self.host) != 0 || IsWindowVisible(self.host) == 0 {
             return;
         }
@@ -1966,7 +1972,7 @@ impl App {
     }
 
     unsafe fn sync_client_control(&mut self, i: usize) -> bool {
-        if self.client_drag.is_some() {
+        if self.pane_motion.is_some() || self.swap_motion.is_some() || self.client_drag.is_some() {
             return false;
         }
         if self.clients.get(i).is_some_and(|c| {
@@ -2136,6 +2142,7 @@ impl App {
                 .as_ref()
                 .is_none_or(|e| IsWindowVisible(e.pane) != 0 && !self.clients[i].parked());
         if self.settings.workspace.split || self.pane_motion.is_some() {
+            self.control_guard=Some(Instant::now());
             self.deferred_work = None;
             self.layout();
         } else if switching {
@@ -2225,7 +2232,7 @@ impl App {
             self.deferred_work = None;
             self.layout();
         }
-        if activate && self.clients[i].embedded.is_some() {
+        if activate && self.clients[i].embedded.is_some() && self.pane_motion.is_none() {
             if IsWindowVisible(self.host) != 0
                 && IsIconic(self.host) == 0
                 && GetForegroundWindow() != self.host
@@ -2456,7 +2463,7 @@ impl App {
     }
 
     unsafe fn scan(&mut self) -> usize {
-        if self.resizing || self.drag_start.is_some() {
+        if self.resizing || self.drag_start.is_some() || self.pane_motion.is_some() || self.swap_motion.is_some() {
             return 0;
         }
         self.detach_classic_clients();
@@ -2482,7 +2489,18 @@ impl App {
         let mut changed = self.clients.len() != n;
         let mut added = 0usize;
         let hidden: Vec<_> = self.workspace_pending.iter().map(|(kind, _)| *kind).collect();
-        for mut c in client::discover_managed(&self.workspace_managed, &hidden) {
+        self.duplicate_qq.retain(|(hwnd,pid,_),_| {
+            let mut current=0;
+            GetWindowThreadProcessId(*hwnd as HWND,&mut current)!=0 && current==*pid
+        });
+        let mut discovered=client::discover_managed(&self.workspace_managed,&hidden);
+        // Real displayed main windows win over unverified hidden candidates in the same process.
+        discovered.sort_by_key(|c| (c.login_candidate,IsWindowVisible(c.hwnd)==0,IsIconic(c.hwnd)!=0));
+        for mut c in discovered {
+            if self.duplicate_qq.contains_key(&(c.hwnd as usize,c.pid,c.start_time)) { continue; }
+            if c.kind==Kind::Qq && !c.login_candidate && IsWindowVisible(c.hwnd)==0 && IsIconic(c.hwnd)==0
+                && self.clients.iter().any(|old| old.kind==Kind::Qq && old.pid==c.pid && old.start_time==c.start_time
+                    && !old.login_candidate && old.valid() && (old.embedded.is_some() || IsWindowVisible(old.hwnd)!=0)) { continue; }
             if self.clients.iter().any(|old| old.hwnd == c.hwnd) {
                 continue;
             }
@@ -2557,6 +2575,7 @@ impl App {
             }
         }
         self.probe_accounts();
+        self.apply_accounts();
         added
     }
 
@@ -2568,14 +2587,20 @@ impl App {
     }
 
     unsafe fn probe_accounts(&mut self) {
+        if self.pane_motion.is_some() || self.swap_motion.is_some() { return; }
         let now = Instant::now();
+        let active_id=self.active_id;
+        self.qq_identity_due.retain(|id,_| self.clients.iter().any(|c| c.id==*id));
         for c in &mut self.clients {
             if c.kind == Kind::ChatGpt || c.is_login() { continue; }
             let can_sample = IsIconic(c.hwnd) == 0 && IsWindowVisible(c.hwnd) != 0
                 && IsIconic(GetAncestor(c.hwnd, GA_ROOT)) == 0;
             let known_qq_number = c.qq_number().map(str::to_owned);
             // Do not spend the identity retry budget while the client is hidden/minimized.
-            let need_account = can_sample && c.account.is_none() && c.account_probes < 8;
+            let need_account = can_sample && if c.kind==Kind::Qq {
+                (Some(c.id)==active_id || c.account_probes<8)
+                    && self.qq_identity_due.get(&c.id).is_none_or(|due|now>=*due)
+            } else { c.account.is_none() && c.account_probes<8 };
             // Verified QQ identities can fetch their source image without a visible window.
             let need_avatar = (can_sample || known_qq_number.is_some()) && prepare_avatar_probe(c, now);
             if !need_account && !need_avatar {
@@ -2593,7 +2618,10 @@ impl App {
                 kind: c.kind,
             }).is_ok() {
                 if need_account {
-                    c.account_probes += 1;
+                    c.account_probes = c.account_probes.saturating_add(1);
+                    if c.kind==Kind::Qq {
+                        self.qq_identity_due.insert(c.id,now+Duration::from_secs(if c.qq_number().is_some(){30}else{2}));
+                    }
                 }
                 if need_avatar {
                     record_avatar_probe_sent(c, avatar_at);
@@ -2602,7 +2630,42 @@ impl App {
         }
     }
 
+    // Merge only positively matched QQ account identities. Different accounts
+    // may legitimately share a PID; never deduplicate merely by PID or nickname.
+    unsafe fn deduplicate_verified_qq(&mut self) -> bool {
+        let mut winners:HashMap<String,u64>=HashMap::new();
+        for c in &self.clients {
+            let Some(n)=c.qq_number() else {continue};
+            let rank=|c:&Client| (self.active_id==Some(c.id),c.embedded.is_some(),!c.login_candidate,std::cmp::Reverse(c.id));
+            let old=winners.get(n).and_then(|id|self.index_of(*id)).map(|i|&self.clients[i]);
+            if old.is_none_or(|old|rank(c)>rank(old)) {winners.insert(n.to_owned(),c.id);}
+        }
+        let mut changed=false;
+        let mut i=self.clients.len();
+        while i>0 {
+            i-=1;
+            let Some(number)=self.clients[i].qq_number().map(str::to_owned) else {continue};
+            let Some(&keep)=winners.get(&number) else {continue};
+            let id=self.clients[i].id;
+            if id==keep {continue;}
+            if !self.clients[i].detach_keep_hidden(&mut self.taskbar_badge) {continue;}
+            let c=self.clients.remove(i);
+            self.duplicate_qq.insert((c.hwnd as usize,c.pid,c.start_time),number);
+            self.tray_flash.forget(c.number);
+            self.native_click.forget(c.number);
+            if self.active_id==Some(id) {self.active_id=Some(keep);}
+            if self.focused_id==Some(id) {self.focused_id=Some(keep);}
+            if let Some(mut pair)=self.split_pair {
+                for p in &mut pair {if *p==id {*p=keep;}}
+                self.split_pair=(pair[0]!=pair[1]).then_some(pair);
+            }
+            changed=true;
+        }
+        changed
+    }
+
     unsafe fn apply_accounts(&mut self) {
+        if self.pane_motion.is_some() || self.swap_motion.is_some() { return; }
         let before = self.current().map(|c| c.hwnd);
         let mut ui_changed = false;
         let mut sort_needed = false;
@@ -2669,6 +2732,7 @@ impl App {
                 }
             }
         }
+        if self.deduplicate_verified_qq() { ui_changed=true; sort_needed=true; save_needed=true; }
         if sort_needed {
             self.clients.sort_by_key(|c| (self.settings.rank(c),c.start_time,c.pid,c.hwnd));
             let qq: Vec<_> = self.clients.iter().enumerate().filter(|(_,c)| c.kind == Kind::Qq).map(|(i,_)| i).collect();
@@ -2875,7 +2939,7 @@ impl App {
     }
 
     unsafe fn sample(&mut self) {
-        if self.resizing || self.clients.is_empty() {
+        if self.resizing || self.pane_motion.is_some() || self.swap_motion.is_some() || self.clients.is_empty() {
             return;
         }
         if self.detach_classic_clients() {
@@ -3016,7 +3080,7 @@ impl App {
     }
 
     unsafe fn sample_fast_badge(&mut self) {
-        if self.resizing || IsWindowVisible(self.host) == 0 || IsIconic(self.host) != 0 {
+        if self.resizing || self.pane_motion.is_some() || self.swap_motion.is_some() || IsWindowVisible(self.host) == 0 || IsIconic(self.host) != 0 {
             return;
         }
         let Some(i) = self.active_index() else {
@@ -3052,6 +3116,9 @@ impl App {
     }
 
     unsafe fn client_event(&mut self, event: u32, hwnd: HWND) {
+        // Native location/focus events are also generated by our own geometry changes.
+        // Do not re-enter switching, drag handling or control synchronization mid-transition.
+        if (self.pane_motion.is_some() || self.swap_motion.is_some()) && event!=self.shell && event!=EVENT_OBJECT_NAMECHANGE { return; }
         if hwnd.is_null() {
             return;
         }
@@ -3190,7 +3257,7 @@ impl App {
     }
 
     unsafe fn handle_client_drag_event(&mut self, i: usize, event: u32) {
-        if self.resizing
+        if self.pane_motion.is_some() || self.swap_motion.is_some() || self.resizing
             || self.modal_open
             || IsWindowVisible(self.host) == 0
             || IsIconic(self.host) != 0
