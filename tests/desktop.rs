@@ -53,6 +53,7 @@ const MOCK_VIS_STATS: u32 = WM_APP + 22;
 const MOCK_BLOCK_PRINT: u32 = WM_APP + 23;
 const MOCK_QQ_MODE: u32 = WM_APP + 24;
 const MOCK_PAINT_INFO: u32 = WM_APP + 25;
+const MOCK_QQ_STALE_WINDOW: u32 = WM_APP + 27;
 
 unsafe fn maybe_block_print(root: HWND) {
     let mode = GetPropW(root, w!("MOW_BLOCK_PRINT")) as usize;
@@ -1073,6 +1074,17 @@ unsafe extern "system" fn mock_proc(w: HWND, m: u32, wp: usize, lp: isize) -> is
             }
             _ => 0,
         },
+        MOCK_QQ_STALE_WINDOW => {
+            let inst=GetModuleHandleW(null());
+            let dpi=GetDpiForWindow(w).max(96) as i32;
+            let stale=CreateWindowExW(0,w!("Chrome_WidgetWin_1"),w!("QQ"),
+                WS_OVERLAPPEDWINDOW,10,10,860*dpi/96,620*dpi/96,null_mut(),null_mut(),inst,null());
+            if !stale.is_null() {
+                CreateWindowExW(0,w!("Chrome_RenderWidgetHostHWND"),null(),WS_CHILD|WS_VISIBLE,
+                    0,0,1,1,stale,null_mut(),inst,null());
+            }
+            stale as isize
+        }
         MOCK_QQ_MODE => {
             let cur = GetWindowLongW(w, GWL_STYLE) as u32;
             let dpi = GetDpiForWindow(w).max(96) as i32;
@@ -9336,6 +9348,13 @@ fn workspace_login_and_split() {
             send(host,WM_LBUTTONDOWN,1,pt);
             send(host,WM_LBUTTONUP,0,pt);
         };
+        // A hidden stale QQ main HWND in the same process must not become a third account.
+        let stale=send(qq_window,MOCK_QQ_STALE_WINDOW,0,0) as HWND;
+        assert!(!stale.is_null());
+        send(host,WM_TIMER,1,0);
+        thread::sleep(Duration::from_millis(200));
+        assert_eq!(list_count(host),2,"stale hidden QQ must not add an account");
+        assert_ne!(GetAncestor(stale,GA_ROOT),host,"stale QQ must not be attached");
         // Remove the higher-weight left pane, restoring the original rail.
         click_app(0);
         wait_for("left pane retracts and rail restores", || in_host(host,qq_window)
@@ -9358,6 +9377,15 @@ fn workspace_login_and_split() {
         send(host, WM_LBUTTONUP, 0, fold);
         wait_for("manual sidebar collapse resizes both panes", || two_panes(main, qq_window) && total_width() >= width_before
             && send(host,QUERY_STATE,5,0) as i32 == 88*dpi/96);
+        // Repeated reveal/retract must converge to exact native child geometry and
+        // never leave the pane behind a transient mask or create extra entries.
+        for _ in 0..3 {
+            click_app(1);
+            wait_for("QQ retract settles",||in_host(host,main) && !two_panes(main,qq_window) && no_clip(main));
+            click_app(1);
+            wait_for("QQ reveal settles",||two_panes(main,qq_window) && no_clip(main) && no_clip(qq_window) && qq_fills_pane(qq_window));
+            assert_eq!(list_count(host),2);
+        }
         drop(app);
         drop(wx);
         drop(q);
