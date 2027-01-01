@@ -373,6 +373,45 @@ fn workspace_slide_clips_native_windows_at_moving_rail() {
     assert_eq!(right.x+rc.x+rc.width,1400);
 }
 
+/// Clamp the real native host pane to the workspace. A GPU-composited
+/// child can paint outside an HWND region on some drivers; never put the
+/// underlying pane behind the rail or beyond the right edge.
+pub fn bounded_slide_frame(from: Area,to: Area,t:f32,work: Area,align_right:bool)->(Area,Area) {
+    let (original,mask)=slide_frame(from,to,t,work,align_right);
+    let width=original.width.min(work.width.max(1));
+    let height=original.height.min(work.height.max(1));
+    let x=original.x.clamp(work.x,work.x+(work.width-width).max(0));
+    let y=original.y.clamp(work.y,work.y+(work.height-height).max(0));
+    let pane=Area{x,y,width,height};
+    let l=(original.x+mask.x).max(x);
+    let top=(original.y+mask.y).max(y);
+    let r=(original.x+mask.x+mask.width).min(x+width);
+    let b=(original.y+mask.y+mask.height).min(y+height);
+    (pane,Area{x:(l-x).clamp(0,width),y:(top-y).clamp(0,height),
+        width:(r-l).max(0),height:(b-top).max(0)})
+}
+
+#[test]
+fn workspace_slide_native_panes_never_cross_rail() {
+    let old=Area{x:216,y:0,width:1184,height:760};
+    let left=Area{x:88,y:0,width:650,height:760};
+    let right=Area{x:746,y:0,width:654,height:760};
+    let left_start=Area{x:216,y:0,width:0,height:760};
+    let right_start=Area{x:1400,y:0,width:0,height:760};
+    for i in 0..=100 {
+        let t=i as f32/100.0;
+        let x=(216.0-128.0*t).round() as i32;
+        let work=Area{x,y:0,width:1400-x,height:760};
+        for (a,b,align) in [(left_start,left,true),(old,right,false),(right_start,right,false),(old,left,false)] {
+            let (pane,mask)=bounded_slide_frame(a,b,t,work,align);
+            assert!(pane.x>=work.x && pane.x+pane.width<=1400);
+            assert!(mask.x>=0 && mask.x+mask.width<=pane.width);
+            assert!(mask.y>=0 && mask.y+mask.height<=pane.height);
+            assert_eq!((pane,mask),bounded_slide_frame(b,a,1.0-t,work,align));
+        }
+    }
+}
+
 pub const PANE_MOTION_MS: u64 = 300;
 /// Reveal the live pane early, with no abrupt switch between the icon and application.
 pub fn icon_morph_alpha(reveal: f32) -> u8 {
