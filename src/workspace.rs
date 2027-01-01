@@ -69,6 +69,7 @@ pub struct WorkspaceSettings {
     pub split_apps: Option<[AppKind; 2]>,
     pub wechat_path: Option<String>,
     pub qq_path: Option<String>,
+    pub qq_data_root: Option<String>,
     pub clash_verge_path: Option<String>,
 }
 
@@ -83,6 +84,7 @@ impl Default for WorkspaceSettings {
             split_apps: None,
             wechat_path: None,
             qq_path: None,
+            qq_data_root: None,
             clash_verge_path: None,
         }
     }
