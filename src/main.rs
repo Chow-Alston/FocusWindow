@@ -1555,6 +1555,14 @@ impl App {
         if ui::reduced_motion() || self.resizing || IsIconic(self.host)!=0 || IsWindowVisible(self.host)==0 { return; }
         let area=ui::embed_area(self.host,self.settings.collapsed);
         let after=self.shown_rects(area);
+        // Native GPU-backed child HWNDs must not be resized through icon-sized rectangles.
+        // An opaque layered morph over a live pane can expose grey/black frames and a
+        // floating oversized avatar while the client renderer rebuilds its surface.
+        // Keep real panes at their final geometry; use the existing ordered native
+        // surface switch below. Rail feedback and explicit split swap remain animated.
+        if before.iter().chain(after.iter()).any(|(id,_)| {
+            self.index_of(*id).is_some_and(|i| self.clients[i].embedded.is_some())
+        }) { return; }
         let before_ids:Vec<_>=before.iter().map(|(id,_)| *id).collect();
         let after_ids:Vec<_>=after.iter().map(|(id,_)| *id).collect();
         if before_ids.len()==after_ids.len() && before_ids.iter().all(|id| after_ids.contains(id)) { return; }
@@ -2092,9 +2100,13 @@ impl App {
                     if let Some(j) = self.index_of(other_id) {
                         self.split_pair = Some(workspace::weighted_pair((other_id,self.clients[j].weight()),(target_id,self.clients[i].weight())));
                         self.split_manual = false;
-                        if !self.settings.collapsed {
+                        // Preserve the user's sidebar state whenever the two panes fit.
+                        // On narrow hosts only, collapse if that actually makes a split possible.
+                        if !self.settings.collapsed && self.split_slots(self.workspace_area()).is_none()
+                            && self.split_slots(ui::embed_area(self.host, true)).is_some() {
                             self.settings.collapsed = true;
-                            self.start_anim();
+                            self.rail_progress = 0.0;
+                            self.save();
                         }
                         self.start_anim();
                     }
