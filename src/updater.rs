@@ -733,11 +733,28 @@ fn qq_avatar_urls(number: &str) -> Vec<String> {
     ]
 }
 
+fn trusted_qq_avatar_host(host: &str) -> bool {
+    let host = host.to_ascii_lowercase();
+    host == "qlogo.cn" || host.ends_with(".qlogo.cn") || host == "qpic.cn" || host.ends_with(".qpic.cn")
+}
+
 fn qq_avatar_download(url: &str) -> Option<Vec<u8>> {
     unsafe {
-        // No redirects to unverified hosts; QQ numbers go only to Tencent endpoints.
-        let (_session, _connection, req, status) = open_winhttp_request(url, "", 3000, false).ok()?;
-        if status != 200 { return None; }
+        // Permit only bounded HTTPS redirects to explicitly trusted Tencent avatar hosts.
+        let mut current = url.to_owned();
+        let mut hops = 0;
+        let (_session, _connection, req) = loop {
+            let parsed = crack_url(&current).ok()?;
+            if !parsed.https || parsed.port != 443 || !trusted_qq_avatar_host(&parsed.host) { return None; }
+            let (session, connection, req, status) = open_winhttp_request(&current, "", 3000, false).ok()?;
+            if status == 200 { break (session, connection, req); }
+            if !matches!(status, 301 | 302 | 303 | 307 | 308) || hops >= 3 { return None; }
+            let next = query_header_string(req.0, WINHTTP_QUERY_LOCATION)?;
+            current = if next.starts_with("//") { format!("https:{next}") }
+                else if next.starts_with('/') { format!("https://{}{next}", parsed.host) }
+                else { next };
+            hops += 1;
+        };
         let mut data = Vec::new();
         let mut buf = [0u8; 8192];
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
@@ -771,6 +788,9 @@ fn qq_avatar_variants_and_number_validation() {
     assert!(urls[2].ends_with("&s=640"));
     assert!(urls[3].ends_with("nk=123456789"));
     assert!(qq_avatar_urls("1&x=2").is_empty());
+    assert!(trusted_qq_avatar_host("q1.qlogo.cn"));
+    assert!(trusted_qq_avatar_host("thirdqq.qlogo.cn"));
+    assert!(!trusted_qq_avatar_host("qlogo.cn.example.com"));
 }
 
 unsafe fn read_winhttp_body(req: *mut c_void) -> Result<Vec<u8>, UpdateError> {
