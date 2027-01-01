@@ -79,7 +79,7 @@ jobs:
           if-no-files-found: error
   preview-release:
     needs: [windows, macos]
-    if: ${{ always() && needs.windows.outputs.packaged == 'true' && needs.macos.result == 'success' }}
+    if: ${{ always() && needs.windows.result == 'success' && needs.windows.outputs.packaged == 'true' && needs.macos.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -111,5 +111,5 @@ jobs:
             echo "Release already exists; never replace published assets."
             exit 0
           fi
-          gh release create "$tag" "packages/$win" "packages/$win.sha256" "packages/$mac" "packages/$mac.sha256" --target "$GITHUB_SHA" --title "FocusWindow $tag (Preview)" --notes "Experimental dual-platform build. Windows job result: $WINDOWS_TEST_RESULT (native integration may have failed even though executable compiled). macOS uses Accessibility window management, not Win32 embedding. Not real-client validated; install only for preview testing." --prerelease --draft --latest=false
+          gh release create "$tag" "packages/$win" "packages/$win.sha256" "packages/$mac" "packages/$mac.sha256" --target "$GITHUB_SHA" --title "FocusWindow $tag (Preview)" --notes "Experimental dual-platform build. Windows job result: $WINDOWS_TEST_RESULT (native integration passed). macOS uses Accessibility window management, not Win32 embedding. Not real-client validated; install only for preview testing." --prerelease --draft --latest=false
           gh release edit "$tag" --draft=false
