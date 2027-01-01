@@ -9282,6 +9282,7 @@ fn workspace_login_and_split() {
         let dpi = GetDpiForWindow(host).max(96) as i32;
         assert_ne!(SetWindowPos(host, null_mut(), 0, 0, 1560 * dpi / 96, 760 * dpi / 96, SWP_NOZORDER | SWP_NOACTIVATE), 0);
         let qq_entry = hit_pt(host, 12, 1);
+        assert!(qq_entry >= 0, "QQ row missing after host resize");
         send(host, WM_LBUTTONDOWN, 1, qq_entry);
         send(host, WM_LBUTTONUP, 0, qq_entry);
         let two_panes = |a: HWND, b: HWND| {
@@ -9291,7 +9292,22 @@ fn workspace_login_and_split() {
             let right = rect(GetParent(b));
             left.right <= right.left || right.right <= left.left
         };
-        wait_for("manual QQ and two disjoint native panes", || two_panes(login, qq_window));
+        let mut last_state = None;
+        wait_for("manual QQ and two disjoint native panes", || {
+            let a = GetParent(login);
+            let b = GetParent(qq_window);
+            let ra = rect(a);
+            let rb = rect(b);
+            let state = (a as usize, b as usize, GetAncestor(login, GA_ROOT) as usize,
+                GetAncestor(qq_window, GA_ROOT) as usize, IsWindowVisible(login), IsWindowVisible(qq_window),
+                [ra.left,ra.top,ra.right,ra.bottom], [rb.left,rb.top,rb.right,rb.bottom],
+                in_host(host,login), in_host(host,qq_window));
+            if last_state.as_ref() != Some(&state) {
+                println!("split fixture: host={host:?} parents/roots/visibility/rects/in_host={state:?}");
+                last_state = Some(state);
+            }
+            two_panes(login, qq_window)
+        });
         let main = send(login, MOCK_WORKSPACE_LOGIN_COMPLETE, 0, 0) as HWND;
         assert!(!main.is_null(), "fixture main creation failed");
         wait_for("login replacement captured and split preserved", || two_panes(main, qq_window) && IsWindowVisible(login) == 0);
