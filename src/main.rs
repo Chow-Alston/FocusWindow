@@ -2818,6 +2818,11 @@ impl App {
                 c.avatar_probe_at = None;
             }
             if let Some(avatar) = res.avatar {
+                // A fresh own-window sample that differs from the old HD source means
+                // the previous image may be stale; fall back rather than keep another avatar.
+                if res.qq_fresh_sample && c.kind==Kind::Qq && c.account_avatar.as_ref().is_some_and(|old| !avatar.matches_qq_reference(old)) {
+                    c.account_avatar=None;
+                }
                 ui_changed |= apply_avatar_update(c, avatar, now);
             }
             if let Some(account) = res.account {
@@ -6370,6 +6375,7 @@ fn avatar_result_rejects_old_request_or_reused_window() {
         avatar_at: Some(at),
         account: None,
         avatar: None,
+        qq_fresh_sample: false,
     };
     assert!(reply.matches(&c));
     c.avatar_probe_at = Some(at + Duration::from_millis(1));
