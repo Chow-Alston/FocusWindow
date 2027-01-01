@@ -2521,7 +2521,9 @@ impl App {
         let before_id = self.active_id;
         let n = self.clients.len();
         let mut recovery=self.chatgpt_recover;
+        let mut rebound=false;
         self.clients.retain_mut(|c| {
+            rebound |= c.rebind_chatgpt_child();
             let keep = c.valid()
                 || if c.hidden_by_close() {
                     !c.detach_keep_hidden(&mut self.taskbar_badge)
@@ -2538,9 +2540,12 @@ impl App {
             keep
         });
         self.chatgpt_recover=recovery.filter(|(_,_,pid,started,_)|client::chatgpt_process_alive(*pid,*started));
+        if self.chatgpt_recover.is_some() && !self.workspace_managed.contains(&Kind::ChatGpt) {
+            self.workspace_managed.push(Kind::ChatGpt);
+        }
         let reattach = std::mem::take(&mut self.pending_reattach);
         let startup_auto_attach = std::mem::take(&mut self.startup_auto_attach);
-        let mut changed = self.clients.len() != n;
+        let mut changed = self.clients.len() != n || rebound;
         let mut added = 0usize;
         let hidden: Vec<_> = self.workspace_pending.iter().map(|(kind, _)| *kind).collect();
         self.duplicate_qq.retain(|(hwnd,pid,_),number| {
@@ -2559,7 +2564,18 @@ impl App {
             if self.clients.iter().any(|old| old.hwnd == c.hwnd) {
                 continue;
             }
-            if c.kind==Kind::ChatGpt && self.clients.iter().any(|old|old.kind==Kind::ChatGpt && old.valid()) {continue;}
+            if c.kind==Kind::ChatGpt {
+                if let Some(i)=self.clients.iter().position(|old|old.kind==Kind::ChatGpt && old.valid()) {
+                    // Prefer a newly visible main HWND to a hidden obsolete shell from the same process.
+                    let old=&self.clients[i];
+                    let replaced=old.pid==c.pid && old.start_time==c.start_time && IsWindowVisible(c.hwnd)!=0
+                        && GetWindowLongW(old.hwnd,GWL_STYLE) as u32 & WS_VISIBLE==0;
+                    if !replaced || !self.clients[i].detach_keep_hidden(&mut self.taskbar_badge) {continue;}
+                    let old=self.clients.remove(i);
+                    self.chatgpt_recover=Some((old.id,old.number,old.pid,old.start_time,before_id==Some(old.id)));
+                    changed=true;
+                }
+            }
             if let Some(name) = self.settings.note_for(&c) {
                 c.note = name;
             }
@@ -3521,7 +3537,7 @@ impl App {
                     self.focused_id=self.active_id;
                     let changed=self.set_split_focus(Some(id));
                     self.clients[i].request_chatgpt_reveal();
-                    if changed {
+                    if changed || self.clients[i].chatgpt_waiting_for_content() {
                         self.control_guard=Some(Instant::now());
                         self.layout();
                     } else { self.sync_render(); self.invalidate_host(); }
