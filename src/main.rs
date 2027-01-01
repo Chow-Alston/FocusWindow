@@ -2727,7 +2727,8 @@ impl App {
             // locally sampled thumbnail is available. Do not give up after two tries.
             // Recheck source images even after an HD match, so avatar changes are detected.
             let refresh_qq=c.kind==Kind::Qq && (can_sample || known_qq_number.is_some()) && c.account_avatar.is_some();
-            if refresh_qq && c.avatar_probe_at.is_none() {
+            let refresh_wechat=c.kind==Kind::WeChat && can_sample && Some(c.id)==active_id && c.account_avatar.is_some();
+            if (refresh_qq || refresh_wechat) && c.avatar_probe_at.is_none() {
                 c.avatar_rechecks_left=c.avatar_rechecks_left.max(1);
                 c.avatar_probe_at=Some(now+Duration::from_secs(60));
             }
@@ -2736,7 +2737,7 @@ impl App {
                 continue;
             }
             // 下次允许重试的时间也标识本次请求。失败或没有回包时，保留重试。
-            let avatar_at = need_avatar.then(|| now + Duration::from_secs(if c.kind == Kind::Qq { 60 } else { 2 }));
+            let avatar_at = need_avatar.then(|| now + Duration::from_secs(60));
             if self.account_tx.try_send(client::UiaRequest::ProbeAccount {
                 id: c.id,
                 avatar_at,
@@ -6236,7 +6237,8 @@ fn record_avatar_probe_sent(c: &mut Client, avatar_at: Option<Instant>) {
 fn apply_avatar_update(c: &mut Client, avatar: client::Avatar, now: Instant) -> bool {
     // Never replace an already retrieved high-resolution QQ avatar with a smaller local screenshot.
     // Account changes clear the old avatar before this function runs.
-    if c.kind == Kind::Qq && c.account_avatar.as_ref().is_some_and(|old| old.source_side() > avatar.source_side() && old.source_side() >= 100) {
+    if c.account_avatar.as_ref().is_some_and(|old| old.source_side() > avatar.source_side() && old.source_side() >= 100
+        && (c.kind==Kind::Qq || (c.kind==Kind::WeChat && old.matches_qq_reference(&avatar)))) {
         c.avatar_rechecks_left = 0;
         c.avatar_probe_at = None;
         return false;
