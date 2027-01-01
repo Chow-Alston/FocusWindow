@@ -182,7 +182,8 @@ fn refresh(cache:&mut Cache,roots:Vec<PathBuf>){
         next.insert(path,e);
     }
     cache.disk.entries=next;
-    cache.disk.accounts.retain(|_,m|cache.disk.entries.get(&m.path).is_some_and(|e|e.big&&e.hash==m.hash&&e.stamp==m.stamp));
+    let entries=&cache.disk.entries;
+    cache.disk.accounts.retain(|_,m|entries.get(&m.path).is_some_and(|e|e.big&&e.hash==m.hash&&e.stamp==m.stamp));
     cache.disk.version=INDEX_VERSION;
     cache.complete=true;
     save_state(&cache.disk);
@@ -220,7 +221,16 @@ fn safe_mapping(m:&Mapping,entries:&BTreeMap<PathBuf,Entry>)->bool{
     entries.get(&m.path).is_some_and(|e|e.big&&e.side>=128&&e.hash==m.hash&&e.stamp==m.stamp)
         && stamp(&m.path).as_ref()==Some(&m.stamp)
 }
-pub fn local_avatar(roots:Vec<PathBuf>,number:Option<&str>,reference:Option<(usize,&[u8])>)->Option<(u32,u32,Vec<u8>)>{
+fn reference_feature(side:usize,pixels:&[u8])->Option<Feature>{
+    let mut opaque=pixels.to_vec();
+    for p in opaque.chunks_exact_mut(4){p[3]=255;}
+    feature(side,side,&opaque)
+}
+pub fn reference_matches(reference:(usize,&[u8]),candidate:(usize,&[u8]))->bool{
+    reference_feature(reference.0,reference.1).zip(reference_feature(candidate.0,candidate.1))
+        .is_some_and(|(a,b)|distance(&a,&b)<=LIMIT)
+}
+pub fn local_avatar(roots:Vec<PathBuf>,number:Option<&str>,fresh_identity:bool,reference:Option<(usize,&[u8])>)->Option<(u32,u32,Vec<u8>)>{
     static CACHE:OnceLock<Mutex<Cache>>=OnceLock::new();
     let mut cache=CACHE.get_or_init(||Mutex::new(Cache{disk:read_state(),..Default::default()})).lock().ok()?;
     refresh(&mut cache,roots);
@@ -229,14 +239,20 @@ pub fn local_avatar(roots:Vec<PathBuf>,number:Option<&str>,reference:Option<(usi
     // A fresh but invalid reference must not silently resurrect a stale mapping.
     let selected=if let Some((side,pixels))=reference {
         // GDI capture exposes BGRX (often zero alpha), unlike decoded cache files.
-        let mut opaque=pixels.to_vec();
-        for p in opaque.chunks_exact_mut(4){p[3]=255;}
-        let matched=feature(side,side,&opaque).and_then(|f|choose(&f,&cache.disk.entries))
+        let matched=reference_feature(side,pixels).and_then(|f|choose(&f,&cache.disk.entries))
             .map(|(p,e)|Mapping{path:p.clone(),stamp:e.stamp.clone(),hash:e.hash.clone()});
         if let Some(n)=number{
-            cache.disk.accounts.remove(n);
-            if let Some(m)=&matched{if cache.disk.accounts.len()<256{cache.disk.accounts.insert(n.to_owned(),m.clone());}}
-            save_state(&cache.disk);
+            // A previously known UIN is insufficient to assign a changed image:
+            // the same HWND may have been reused by another login.
+            let old=cache.disk.accounts.get(n);
+            let unchanged=old.zip(matched.as_ref()).is_some_and(|(a,b)|a.path==b.path&&a.stamp==b.stamp);
+            if !unchanged{
+                cache.disk.accounts.remove(n);
+                if fresh_identity{
+                    if let Some(m)=&matched{if cache.disk.accounts.len()<256{cache.disk.accounts.insert(n.to_owned(),m.clone());}}
+                }
+                save_state(&cache.disk);
+            }
         }
         matched?
     }else{
