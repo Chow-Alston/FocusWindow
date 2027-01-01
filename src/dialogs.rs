@@ -309,6 +309,7 @@ pub unsafe fn show_confirm(
 // =========================================================================
 struct SettingsState<'a> {
     snap: SettingsSnap,
+    scroll: f32,
     hover: i32,
     done: bool,
     next: Option<SettingsAction>,
@@ -419,6 +420,39 @@ fn settings_hit(update: &updater::UpdateView, dx: f32, dy: f32) -> i32 {
     0
 }
 
+const SETTINGS_HEIGHT:f32=750.0;
+const SETTINGS_HEADER:f32=54.0;
+const SETTINGS_FOOTER:f32=58.0;
+fn settings_scroll_max(height:f32)->f32 {(SETTINGS_HEIGHT-height).max(0.0)}
+fn settings_view_hit(update:&updater::UpdateView,dx:f32,dy:f32,height:f32,scroll:f32)->i32 {
+    if dy<0.0||dy>height{return 0;}
+    let logical=if dy<SETTINGS_HEADER {dy}
+        else if dy>=height-SETTINGS_FOOTER {dy+SETTINGS_HEIGHT-height}
+        else {dy+scroll.clamp(0.0,settings_scroll_max(height))};
+    settings_hit(update,dx,logical)
+}
+fn fit_settings_rect(work:RECT,desired:(i32,i32),center:POINT)->RECT {
+    let margin=8;
+    let width=desired.0.min((work.right-work.left-2*margin).max(1));
+    let height=desired.1.min((work.bottom-work.top-2*margin).max(1));
+    let x=(center.x-width/2).clamp(work.left+margin,(work.right-margin-width).max(work.left+margin));
+    let y=(center.y-height/2).clamp(work.top+margin,(work.bottom-margin-height).max(work.top+margin));
+    RECT{left:x,top:y,right:x+width,bottom:y+height}
+}
+unsafe fn settings_monitor_rect(center:POINT,dpi:i32)->RECT {
+    let mon=MonitorFromPoint(center,MONITOR_DEFAULTTONEAREST);
+    let mut info=MONITORINFO{cbSize:size_of::<MONITORINFO>() as _,..Default::default()};
+    let desired=(scale(432,dpi),scale(750,dpi));
+    if GetMonitorInfoW(mon,&mut info)!=0 {fit_settings_rect(info.rcWork,desired,center)}
+    else {RECT{left:center.x-desired.0/2,top:center.y-desired.1/2,right:center.x+(desired.0+1)/2,bottom:center.y+(desired.1+1)/2}}
+}
+unsafe fn settings_pointer_hit(w:HWND,st:&SettingsState<'_>,lp:isize)->i32{
+    let dpi=GetDpiForWindow(w).max(96) as f32;
+    let r=rect(w);
+    settings_view_hit(&st.snap.update,(lp&0xffff) as i16 as f32*96.0/dpi,
+        (lp>>16) as i16 as f32*96.0/dpi,r.bottom as f32*96.0/dpi,st.scroll)
+}
+
 unsafe fn paint_settings(w: HWND, dc: HDC, st: &mut SettingsState<'_>) {
     let r = rect(w);
     let dpi = GetDpiForWindow(w).max(96);
@@ -439,6 +473,9 @@ unsafe fn paint_settings(w: HWND, dc: HDC, st: &mut SettingsState<'_>) {
     }
     st.canvas.text("×", [380.0, 17.0, 32.0, 32.0], F_BTN, p.minor);
 
+    st.scroll=st.scroll.clamp(0.0,settings_scroll_max(ch));
+    st.canvas.dialog_clip(0.0,SETTINGS_HEADER,cw,(ch-SETTINGS_FOOTER).max(SETTINGS_HEADER));
+    st.canvas.dialog_offset(-st.scroll);
     st.canvas.text("颜色模式", [24.0, 58.0, 120.0, 22.0], F_MENU, p.ink);
     for (hit, x, label, icon, active) in [
         (
@@ -601,10 +638,10 @@ unsafe fn paint_settings(w: HWND, dc: HDC, st: &mut SettingsState<'_>) {
             } else {
                 (format!("正在下载 v{version} · {d_mb:.1} MB"), 0.25)
             };
-            st.canvas.text(&msg, [36.0, 446.0, 360.0, 18.0], F_SUB, p.minor);
-            st.canvas.fill([36.0, 471.0, 360.0, 6.0], 3.0, p.divider);
+            st.canvas.text(&msg, [36.0, 574.0, 360.0, 18.0], F_SUB, p.minor);
+            st.canvas.fill([36.0, 599.0, 360.0, 6.0], 3.0, p.divider);
             let fill_w = (360.0 * frac).max(6.0).min(360.0);
-            st.canvas.fill([36.0, 471.0, fill_w, 6.0], 3.0, p.accent);
+            st.canvas.fill([36.0, 599.0, fill_w, 6.0], 3.0, p.accent);
         }
         updater::UpdateView::Applying { version } => {
             st.canvas.text("重启中…", [312.0, 544.0, 84.0, 28.0], F_SUB_C, p.accent);
@@ -644,6 +681,16 @@ unsafe fn paint_settings(w: HWND, dc: HDC, st: &mut SettingsState<'_>) {
         );
     }
 
+    st.canvas.dialog_offset(0.0);
+    st.canvas.dialog_unclip();
+    if settings_scroll_max(ch)>0.0 {
+        let track=(ch-SETTINGS_HEADER-SETTINGS_FOOTER-8.0).max(1.0);
+        let thumb=(track*track/(track+settings_scroll_max(ch))).max(18.0).min(track);
+        let y=SETTINGS_HEADER+4.0+(track-thumb)*st.scroll/settings_scroll_max(ch);
+        st.canvas.fill([cw-7.0,y,3.0,thumb],1.5,p.minor);
+        st.canvas.fill([24.0,ch-SETTINGS_FOOTER,cw-48.0,1.0],0.0,p.divider);
+    }
+    st.canvas.dialog_offset(ch-SETTINGS_HEIGHT);
     if st.hover == 3 {
         st.canvas.fill([18.0, 692.0, 96.0, 38.0], 19.0, p.hover);
     }
@@ -654,6 +701,7 @@ unsafe fn paint_settings(w: HWND, dc: HDC, st: &mut SettingsState<'_>) {
         if st.hover == 2 { p.indicator } else { p.accent },
     );
     st.canvas.text("完成", [324.0, 692.0, 84.0, 38.0], F_BTN, p.on_accent);
+    st.canvas.dialog_offset(0.0);
     st.canvas.finish(w);
 }
 
@@ -701,13 +749,42 @@ unsafe extern "system" fn settings_proc(w: HWND, m: u32, wp: usize, lp: isize) -
             }
             return HTCLIENT as isize;
         }
+        WM_MOUSEWHEEL => {
+            let height=rect(w).bottom as f32*96.0/GetDpiForWindow(w).max(96) as f32;
+            let delta=(wp>>16) as i16 as f32;
+            st.scroll=(st.scroll-delta/120.0*56.0).clamp(0.0,settings_scroll_max(height));
+            st.hover=0;
+            InvalidateRect(w,null(),0);
+            return 0;
+        }
+        WM_KEYDOWN if matches!(wp as u16,VK_PRIOR|VK_NEXT|VK_HOME|VK_END|VK_UP|VK_DOWN) => {
+            let height=rect(w).bottom as f32*96.0/GetDpiForWindow(w).max(96) as f32;
+            let max=settings_scroll_max(height);
+            st.scroll=match wp as u16 {
+                VK_HOME=>0.0,VK_END=>max,VK_PRIOR=>st.scroll-180.0,VK_NEXT=>st.scroll+180.0,
+                VK_UP=>st.scroll-32.0,_=>st.scroll+32.0
+            }.clamp(0.0,max);
+            st.hover=0;InvalidateRect(w,null(),0);return 0;
+        }
+        WM_DPICHANGED => {
+            let r=*(lp as *const RECT);
+            let center=POINT{x:(r.left+r.right)/2,y:(r.top+r.bottom)/2};
+            let fit=settings_monitor_rect(center,(wp&0xffff) as i32);
+            SetWindowPos(w,null_mut(),fit.left,fit.top,fit.right-fit.left,fit.bottom-fit.top,SWP_NOZORDER|SWP_NOACTIVATE);
+            InvalidateRect(w,null(),0);return 0;
+        }
+        WM_EXITSIZEMOVE => {
+            let mut r=RECT::default();
+            if GetWindowRect(w,&mut r)!=0{
+                let center=POINT{x:(r.left+r.right)/2,y:(r.top+r.bottom)/2};
+                let fit=settings_monitor_rect(center,GetDpiForWindow(w).max(96) as i32);
+                SetWindowPos(w,null_mut(),fit.left,fit.top,fit.right-fit.left,fit.bottom-fit.top,SWP_NOZORDER|SWP_NOACTIVATE);
+                InvalidateRect(w,null(),0);
+            }
+            return 0;
+        }
         WM_MOUSEMOVE => {
-            let dpi = GetDpiForWindow(w).max(96) as f32;
-            let hit = settings_hit(
-                &st.snap.update,
-                (lp & 0xffff) as i16 as f32 * 96.0 / dpi,
-                ((lp >> 16) as i16 as f32) * 96.0 / dpi,
-            );
+            let hit = settings_pointer_hit(w,st,lp);
             if st.hover != hit {
                 st.hover = hit;
                 InvalidateRect(w, null(), 0);
@@ -715,12 +792,7 @@ unsafe extern "system" fn settings_proc(w: HWND, m: u32, wp: usize, lp: isize) -
             return 0;
         }
         WM_LBUTTONUP => {
-            let dpi = GetDpiForWindow(w).max(96) as f32;
-            match settings_hit(
-                &st.snap.update,
-                (lp & 0xffff) as i16 as f32 * 96.0 / dpi,
-                ((lp >> 16) as i16 as f32) * 96.0 / dpi,
-            ) {
+            match settings_pointer_hit(w,st,lp) {
                 1 | 2 => {
                     st.done = true;
                     PostMessageW(w, WM_NULL, 0, 0);
@@ -765,7 +837,7 @@ unsafe extern "system" fn settings_proc(w: HWND, m: u32, wp: usize, lp: isize) -
                     InvalidateRect(w, null(), 0);
                 }
                 50..=52 => {
-                    let app = match settings_hit(&st.snap.update, (lp & 0xffff) as i16 as f32 * 96.0 / dpi, ((lp >> 16) as i16 as f32) * 96.0 / dpi) {
+                    let app = match settings_pointer_hit(w,st,lp) {
                         50 => workspace::AppKind::WeChat,
                         51 => workspace::AppKind::Qq,
                         _ => workspace::AppKind::ChatGpt,
@@ -840,22 +912,14 @@ pub unsafe fn show_settings(
     };
     RegisterClassW(&wc);
     let dpi = GetDpiForWindow(host).max(96) as i32;
-    let (dw, dh) = (scale(432, dpi), scale(750, dpi));
-    let mut hr = RECT::default();
-    GetWindowRect(host, &mut hr);
-    let (x, y) = clamp_to_monitor(
-        (hr.left + hr.right - dw) / 2,
-        (hr.top + hr.bottom - dh) / 2,
-        dw,
-        dh,
-        POINT {
-            x: (hr.left + hr.right) / 2,
-            y: (hr.top + hr.bottom) / 2,
-        },
-    );
+    let mut hr=RECT::default();
+    GetWindowRect(host,&mut hr);
+    let fit=settings_monitor_rect(POINT{x:(hr.left+hr.right)/2,y:(hr.top+hr.bottom)/2},dpi);
+    let (x,y,dw,dh)=(fit.left,fit.top,fit.right-fit.left,fit.bottom-fit.top);
     let dark = init.dark;
     let mut state = SettingsState {
         snap: init,
+        scroll: 0.0,
         hover: 0,
         done: false,
         next: None,
@@ -2085,4 +2149,22 @@ mod tests {
             }
         }
     }
+}
+
+
+#[test]
+fn settings_workarea_and_scroll_keep_footer_accessible(){
+    let work=RECT{left:-1920,top:0,right:0,bottom:1040};
+    let r=fit_settings_rect(work,(648,1125),POINT{x:-960,y:520});
+    assert!(r.left>=work.left+8&&r.right<=work.right-8);
+    assert!(r.top>=work.top+8&&r.bottom<=work.bottom-8);
+    let h=(r.bottom-r.top) as f32/1.5;
+    let scroll=settings_scroll_max(h);
+    assert!(scroll>0.0);
+    let update=updater::UpdateView::Idle;
+    assert_eq!(settings_view_hit(&update,396.0,32.0,h,scroll),1);
+    assert_eq!(settings_view_hit(&update,365.0,h-38.0,h,0.0),2);
+    assert_eq!(settings_view_hit(&update,60.0,h-38.0,h,scroll),3);
+    assert_eq!(settings_view_hit(&update,60.0,640.0-scroll,h,scroll),30);
+    assert_eq!(settings_view_hit(&update,360.0,558.0-scroll,h,scroll),40);
 }
