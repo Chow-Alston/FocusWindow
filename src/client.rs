@@ -1479,23 +1479,10 @@ impl Client {
         if GetParent(self.hwnd) != e.pane {
             return false;
         }
-        let style = GetWindowLongW(self.hwnd, GWL_STYLE) as u32;
-        if style & WS_MAXIMIZEBOX == 0 {
-            return true;
-        }
-        let mut r = RECT::default();
-        if GetWindowRect(self.hwnd, &mut r) == 0 {
-            return false;
-        }
-        let dpi = GetDpiForWindow(self.hwnd).max(96) as i32;
-        let pad = self.frame_padding();
-        let width = (r.right - r.left) - 2 * pad;
-        let height = (r.bottom - r.top) - pad;
-        // A deliberately narrow split pane is not a switch to QQ Classic mode.
-        let mut pane_rect = RECT::default();
-        let constrained = GetClientRect(e.pane, &mut pane_rect) != 0
-            && pane_rect.right - pane_rect.left < 500 * dpi / 96;
-        !constrained && width < 500 * dpi / 96 && height >= 350 * dpi / 96
+        // Width is controlled by our workspace and may remain temporarily narrow
+        // during asynchronous fit. Only the client's actual mode/style change is evidence.
+        if e.motion_clipped.get() { return false; }
+        GetWindowLongW(self.hwnd, GWL_STYLE) as u32 & WS_MAXIMIZEBOX == 0
     }
     pub unsafe fn attach(&mut self, host: HWND) -> Result<(), &'static str> {
         let w = self.hwnd;
@@ -2146,7 +2133,7 @@ impl Client {
     // 导致微信(Qt)与 QQ(Electron/Chromium)内部缓存的屏幕坐标失步；按需异步补发真实客户区屏幕坐标。
     pub unsafe fn sync_screen_pos(&self) {
         let Some(e) = &self.embedded else { return };
-        if self.parked() || !self.valid() || IsHungAppWindow(self.hwnd) != 0 {
+        if e.motion_clipped.get() || self.parked() || !self.valid() || IsHungAppWindow(self.hwnd) != 0 {
             return;
         }
         let root = GetAncestor(self.hwnd, GA_ROOT);
@@ -2364,6 +2351,7 @@ impl Client {
         if e.hidden_by_close || self.parked() || !self.valid() { return; }
         self.sync_close_overlay(false);
         self.sync_edge_overlay(false,false);
+        let was_clipped=e.motion_clipped.get();
         let region = CreateRectRgn(clip.x,clip.y,clip.x+clip.width,clip.y+clip.height);
         if region.is_null() || SetWindowRgn(e.pane,region,1)==0 {
             if !region.is_null() { DeleteObject(region as _); }
@@ -2371,16 +2359,18 @@ impl Client {
             return;
         }
         e.motion_clipped.set(true);
-        SetWindowPos(e.pane,HWND_TOP,pane.x,pane.y,pane.width,pane.height,
-            SWP_NOACTIVATE|SWP_SHOWWINDOW|SWP_NOCOPYBITS);
-        // The buffer dimensions are constant throughout this animation; only its origin and region change.
-        self.fit_child();
+        let show=if clip.width==0 || clip.height==0 {SWP_HIDEWINDOW} else {SWP_SHOWWINDOW};
+        SetWindowPos(e.pane,HWND_TOP,pane.x,pane.y,pane.width,pane.height,SWP_NOACTIVATE|show);
+        // Size the native child once. Do not queue repeated cross-process fits or
+        // synthetic screen-position messages while the host owns the transition.
+        if !was_clipped { self.fit_child(); }
     }
 
     pub unsafe fn clear_slide_clip(&self) {
         if let Some(e)=&self.embedded {
             if e.motion_clipped.get() && SetWindowRgn(e.pane,null_mut(),1)!=0 {
                 e.motion_clipped.set(false);
+                e.last_screen_pos.set(None);
             }
         }
     }
@@ -2394,9 +2384,9 @@ impl Client {
         reorder: bool,
     ) {
         let Some(e) = &self.embedded else { return };
-        self.clear_slide_clip();
         if e.hidden_by_close || self.parked() || !self.valid() {
             self.sync_close_overlay(false);
+            self.clear_slide_clip();
             self.sync_edge_overlay(false, false);
             return;
         }
@@ -2420,6 +2410,7 @@ impl Client {
                     SWP_HIDEWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
                 );
             }
+            self.clear_slide_clip();
             self.sync_close_overlay(false);
             self.sync_edge_overlay(false, false);
             return;
@@ -2444,6 +2435,7 @@ impl Client {
             height,
             z_flags | show_flag,
         );
+        self.clear_slide_clip();
         self.sync_edge_overlay(active, visible);
         self.fit_child();
         self.sync_close_overlay(true);
@@ -3285,8 +3277,24 @@ unsafe fn probe_account(
             .and_then(|c| el.FindFirst(TreeScope_Descendants, &c).ok())
     };
     let profile_card = if kind == Kind::Qq {
-        ["user-profile-card topbar-profile", "topbar-profile user-profile-card", "topbar-profile"]
-            .into_iter().find_map(|name| find_by_class(&root, name))
+        use windows::Win32::UI::Accessibility::UIA_NamePropertyId;
+        let edit=find_by_str_prop(uia,&root,UIA_NamePropertyId,"编辑资料");
+        let own_popup=edit.and_then(|mut node| {
+            let walker=uia.RawViewWalker().ok()?;
+            for _ in 0..6 {
+                node=walker.GetParentElement(&node).ok()?;
+                // A personal profile, not a contact card: both explicit own-profile
+                // controls must appear within this bounded subtree.
+                if node.CurrentProcessId().ok()!=root.CurrentProcessId().ok() {return None;}
+                if find_by_str_prop(uia,&node,UIA_NamePropertyId,"查看我的QQ空间").is_some() {
+                    return Some(node);
+                }
+                if uia.CompareElements(&node,&root).ok().is_some_and(|same|same.as_bool()) {break;}
+            }
+            None
+        });
+        own_popup.or_else(|| ["user-profile-card topbar-profile", "topbar-profile user-profile-card", "topbar-profile"]
+            .into_iter().find_map(|name| find_by_class(&root, name)))
     } else { None };
     let target = match kind {
         Kind::ChatGpt => return None,
