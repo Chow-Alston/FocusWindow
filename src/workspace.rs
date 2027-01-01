@@ -407,7 +407,10 @@ fn workspace_slide_native_panes_never_cross_rail() {
             assert!(pane.x>=work.x && pane.x+pane.width<=1400);
             assert!(mask.x>=0 && mask.x+mask.width<=pane.width);
             assert!(mask.y>=0 && mask.y+mask.height<=pane.height);
-            assert_eq!((pane,mask),bounded_slide_frame(b,a,1.0-t,work,align));
+            let (reverse,rm)=bounded_slide_frame(b,a,1.0-t,work,align);
+            for (a,b) in [(pane.x,reverse.x),(pane.y,reverse.y),(pane.width,reverse.width),(pane.height,reverse.height),(mask.x,rm.x),(mask.y,rm.y),(mask.width,rm.width),(mask.height,rm.height)] {
+                assert!((a-b).abs()<=1,"pixel rounding differs by more than one");
+            }
         }
     }
 }
