@@ -477,7 +477,7 @@ private final class WorkspaceController:NSObject,NSApplicationDelegate,NSWindowD
     }
 }
 let app=NSApplication.shared
-let controller=WorkspaceController()
+private let controller=WorkspaceController()
 app.setActivationPolicy(.regular)
 app.delegate=controller
 app.run()
