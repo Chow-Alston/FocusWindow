@@ -1334,6 +1334,8 @@ impl Embedded {
         }
         if reveal_if_minimized && IsIconic(w) != 0 {
             ShowWindow(w, SW_RESTORE);
+        } else if !want_visible && IsWindowVisible(w) != 0 {
+            ShowWindow(w, SW_HIDE);
         }
     }
 }
@@ -1489,7 +1491,11 @@ impl Client {
         let pad = self.frame_padding();
         let width = (r.right - r.left) - 2 * pad;
         let height = (r.bottom - r.top) - pad;
-        width < 500 * dpi / 96 && height >= 350 * dpi / 96
+        // A deliberately narrow split pane is not a switch to QQ Classic mode.
+        let mut pane_rect = RECT::default();
+        let constrained = GetClientRect(e.pane, &mut pane_rect) != 0
+            && pane_rect.right - pane_rect.left < 500 * dpi / 96;
+        !constrained && width < 500 * dpi / 96 && height >= 350 * dpi / 96
     }
     pub unsafe fn attach(&mut self, host: HWND) -> Result<(), &'static str> {
         let w = self.hwnd;
@@ -2645,6 +2651,7 @@ pub enum UiaRequest {
     ProbeAccount {
         id: u64,
         avatar_at: Option<Instant>,
+        known_qq_number: Option<String>,
         allow_screen: bool,
         hwnd: usize,
         pid: u32,
@@ -3173,13 +3180,22 @@ unsafe fn wechat_visible_avatar(hwnd: HWND, allow_screen: bool) -> Option<Avatar
         windows::Win32::Foundation::RECT { left: pt.x, top: pt.y, right: pt.x+side, bottom: pt.y+side }, true)
 }
 fn explicit_qq_number(value: &str) -> Option<&str> {
-    for label in ["QQ号：", "QQ号:", "QQ号码：", "QQ号码:", "QQ number:"] {
+    for label in ["QQ号码", "QQ号", "QQ 号码", "QQ 号", "QQ number", "QQ Number", "QQ账号", "QQ帐号", "QQ账号", "QQ：", "QQ:"] {
         if let Some((_, rest)) = value.split_once(label) {
-            let n = rest.trim().split(|c: char| !c.is_ascii_digit()).next()?;
+            let n = rest.trim_start_matches(|c: char| c.is_whitespace() || c == ':' || c == '：').split(|c: char| !c.is_ascii_digit()).next()?;
             if (5..=12).contains(&n.len()) { return Some(n); }
         }
     }
     None
+}
+fn plain_qq_number(value: &str) -> Option<&str> {
+    let n = value.trim();
+    ((5..=12).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit())).then_some(n)
+}
+fn qq_number_field(class: &str, automation_id: &str) -> bool {
+    let id = automation_id.to_ascii_lowercase();
+    let class = class.to_ascii_lowercase();
+    ["uin", "qq-number", "qq_number", "qq-uin", "qq-uin-value", "account-number", "account-uin", "qqnumber"].iter().any(|key| id == *key || class.split_whitespace().any(|part| part == *key))
 }
 unsafe fn qq_hd_avatar(number: &str) -> Option<Avatar> {
     let mut best: Option<((u32, usize), Avatar)> = None;
@@ -3275,15 +3291,29 @@ unsafe fn probe_account(
         let mut numbers = Vec::<String>::new();
         // Inspect only the own profile card and its own avatar, never contacts or chat rows.
         let mut nodes = vec![target.clone()];
-        if let Some(card) = find_by_class(&root, "user-profile-card topbar-profile") {
+        if let Some(card) = find_by_class(&root, "user-profile-card topbar-profile")
+            .or_else(|| find_by_class(&root, "topbar-profile user-profile-card")) {
+            // Only traverse the current user profile subtree, not the conversation/contact tree.
+            if let Ok(cond) = uia.CreateTrueCondition() {
+                if let Ok(all) = card.FindAll(TreeScope_Descendants, &cond) {
+                    for i in 0..all.Length().unwrap_or(0).min(64) {
+                        if let Ok(node) = all.GetElement(i) { nodes.push(node); }
+                    }
+                }
+            }
             nodes.push(card);
         }
         for node in nodes {
             if node.CurrentProcessId().ok() != root.CurrentProcessId().ok() { continue; }
             let help = node.CurrentHelpText().ok().map(|v| v.to_string()).unwrap_or_default();
             let name = node.CurrentName().ok().map(|v| v.to_string()).unwrap_or_default();
+            let class = node.CurrentClassName().ok().map(|v| v.to_string()).unwrap_or_default();
+            let automation_id = node.CurrentAutomationId().ok().map(|v| v.to_string()).unwrap_or_default();
             for value in [&help, &name] {
-                if let Some(n) = explicit_qq_number(value) {
+                let n = explicit_qq_number(value).or_else(|| {
+                    qq_number_field(&class, &automation_id).then(|| plain_qq_number(value)).flatten()
+                });
+                if let Some(n) = n {
                     if !numbers.iter().any(|old| old == n) { numbers.push(n.to_owned()); }
                 }
             }
@@ -4195,6 +4225,7 @@ pub fn account_worker(host: HWND) -> (SyncSender<UiaRequest>, Receiver<AccountRe
                 UiaRequest::ProbeAccount {
                     id,
                     avatar_at,
+                    known_qq_number,
                     allow_screen,
                     hwnd,
                     pid,
@@ -4208,11 +4239,16 @@ pub fn account_worker(host: HWND) -> (SyncSender<UiaRequest>, Receiver<AccountRe
                     {
                         continue;
                     }
-                    if let Some((account, avatar, qq_number)) =
-                        probe_account(uia, hwnd_ptr, kind, avatar_at.is_some(), allow_screen)
+                    let result = probe_account(uia, hwnd_ptr, kind, avatar_at.is_some(), allow_screen);
+                    // A previously verified account can retrieve its source avatar even if
+                    // UIA is temporarily unavailable (minimized/hidden/renderer restarting).
+                    if let Some((account, avatar, qq_number)) = result.or_else(|| {
+                        (kind == Kind::Qq && avatar_at.is_some() && known_qq_number.is_some())
+                            .then(|| (None, None, known_qq_number.clone()))
+                    })
                     {
                         let reply = AccountResult { id, avatar_at, hwnd, pid, account, avatar };
-                        if let Some(number) = qq_number.filter(|_| avatar_at.is_some()) {
+                        if let Some(number) = qq_number.or(known_qq_number).filter(|_| avatar_at.is_some()) {
                             let tx = out_tx.clone();
                             // Network never blocks the UIA worker or another account's local sampling.
                             std::thread::spawn(move || {
@@ -5256,4 +5292,10 @@ fn workspace_only_explicit_qq_number_for_hd_avatar() {
     assert_eq!(explicit_qq_number("QQ号：123456789"), Some("123456789"));
     assert_eq!(explicit_qq_number("123456789的头像"), None);
     assert_eq!(explicit_qq_number("昵称123456789"), None);
+    assert_eq!(explicit_qq_number("QQ 号 123456789"), Some("123456789"));
+    assert_eq!(explicit_qq_number("QQ号码：123456789"), Some("123456789"));
+    assert!(qq_number_field("profile uin", ""));
+    assert!(!qq_number_field("nickname", "name"));
+    assert_eq!(plain_qq_number(" 123456789 "), Some("123456789"));
+    assert_eq!(plain_qq_number("昵称123456789"), None);
 }
