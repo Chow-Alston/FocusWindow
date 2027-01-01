@@ -9443,10 +9443,20 @@ fn workspace_two_qq_focus_extremes() {
         let click=|w:HWND|{send(host,WM_APP+16,GetParent(w) as usize,100|(120<<16));};
         for _ in 0..3 {
             click(left);
-            wait_for("left QQ expands to right divider limit",||disjoint()&&send(host,QUERY_STATE,11,0)==90&&width(left)>width(right));
+            wait_for("left QQ expands to right divider limit",||disjoint()&&send(host,QUERY_STATE,13,0)==0&&send(host,QUERY_STATE,11,0)==90&&width(left)>width(right));
             let lw=width(left);let rw=width(right);
             click(right);
-            wait_for("right QQ expands to left divider limit",||disjoint()&&send(host,QUERY_STATE,11,0)==10&&width(right)==lw&&width(left)==rw);
+            let end=Instant::now()+Duration::from_secs(8);
+            let mut previous=90;
+            loop {
+                let frame=send(host,QUERY_STATE,11,0);
+                assert!(frame<=previous,"divider must move monotonically towards right QQ");
+                previous=frame;
+                assert_eq!(send(host,QUERY_STATE,12,0),61);
+                if send(host,QUERY_STATE,13,0)==0 && frame==10 && disjoint() && width(right)==lw && width(left)==rw {break;}
+                assert!(Instant::now()<end,"animated right QQ did not reach final geometry");
+                thread::sleep(Duration::from_millis(16));
+            }
             assert_eq!(send(host,QUERY_STATE,12,0),61);
             assert_eq!(list_count(host),2);
         }
