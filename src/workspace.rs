@@ -118,6 +118,7 @@ pub enum AppState {
     Existing,
     Starting,
     WaitingNetwork,
+    Recovering,
     Login,
     Running,
     Error,
@@ -130,6 +131,7 @@ impl AppState {
             Self::Existing => "待接入",
             Self::Starting => "启动中",
             Self::WaitingNetwork => "等待网络",
+            Self::Recovering => "运行中 · 等待窗口",
             Self::Login => "等待登录",
             Self::Running => "运行中",
             Self::Error => "异常 · 点击重试",
@@ -189,6 +191,27 @@ pub struct Area {
     pub y: i32,
     pub width: i32,
     pub height: i32,
+}
+
+/// A temporary focus override uses the same extremes as the manual divider.
+pub fn effective_split_percent(saved:u8, focused_qq_side:Option<usize>)->u8 {
+    match focused_qq_side {Some(0)=>90,Some(1)=>10,_=>saved}
+}
+
+#[test]
+fn workspace_qq_focus_split_is_temporary_and_side_aware() {
+    let area=Area{x:88,y:0,width:1600,height:760};
+    for saved in [10,37,50,63,90] {
+        let base=horizontal_split(area,saved,8,360).unwrap();
+        let left=horizontal_split(area,effective_split_percent(saved,Some(0)),8,360).unwrap();
+        let right=horizontal_split(area,effective_split_percent(saved,Some(1)),8,360).unwrap();
+        assert_eq!(left[1].width,360);
+        assert_eq!(right[0].width,360);
+        assert_eq!(left[0].width,right[1].width);
+        assert_eq!(horizontal_split(area,effective_split_percent(saved,None),8,360).unwrap(),base);
+        assert_eq!(left[0].x+left[0].width+8,left[1].x);
+        assert_eq!(right[0].x+right[0].width+8,right[1].x);
+    }
 }
 
 pub fn horizontal_split(area: Area, percent: u8, gap: i32, min_width: i32) -> Option<[Area; 2]> {
