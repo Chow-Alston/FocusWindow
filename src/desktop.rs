@@ -503,6 +503,32 @@ fn app_path_from_registry(exe: &str) -> Option<PathBuf> {
     })
 }
 
+// Resolve redirected Windows Documents via its Shell Folders entry; explicit
+// root and environment overrides cover QQ custom storage locations.
+pub fn qq_data_roots(configured:Option<&str>)->Vec<PathBuf>{
+    if let Some(path)=configured.filter(|p|!p.trim().is_empty()){
+        return vec![PathBuf::from(path)];
+    }
+    if let Some(path)=std::env::var_os("FOCUSWINDOW_QQ_DATA_ROOT"){return vec![PathBuf::from(path)];}
+    let mut roots=Vec::new();
+    unsafe{
+        if let Some(d)=string_value(HKEY_CURRENT_USER,w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Shell Folders"),w!("Personal")){
+            roots.push(PathBuf::from(d).join("Tencent Files"));
+        }
+        for key in [w!("Software\\Tencent\\QQ"),w!("Software\\Tencent\\QQNT")]{
+            for name in [w!("DataPath"),w!("UserDataPath"),w!("FilePath")]{
+                if let Some(p)=string_value(HKEY_CURRENT_USER,key,name){
+                    let p=PathBuf::from(p);
+                    if p.is_absolute(){roots.push(p);}
+                }
+            }
+        }
+    }
+    if let Some(home)=std::env::var_os("USERPROFILE"){roots.push(PathBuf::from(home).join("Documents").join("Tencent Files"));}
+    roots.retain(|p|p.is_absolute()&&p.is_dir());
+    roots.sort();roots.dedup();roots
+}
+
 pub fn launch_workspace_messenger(kind: Kind, settings: &workspace::WorkspaceSettings) -> io::Result<()> {
     let (configured, names): (&Option<String>, &[&str]) = match kind {
         Kind::WeChat => (&settings.wechat_path, &["Weixin.exe", "WeChat.exe"]),
