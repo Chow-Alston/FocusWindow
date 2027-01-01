@@ -332,3 +332,29 @@ fn workspace_icon_morph_is_continuous_and_reversible() {
     let values:Vec<_>=(0..=100).map(|i| icon_morph_alpha(i as f32/100.0)).collect();
     assert!(values.windows(2).all(|w| w[0]>=w[1]));
 }
+
+impl AppKind {
+    pub fn rail_key(self) -> &'static str {
+        match self { Self::WeChat=>"app:wechat",Self::Qq=>"app:qq",Self::ChatGpt=>"app:chatgpt" }
+    }
+}
+/// One shared ordered list, independent of whether its app is running.
+pub fn rail_priority(saved:&[String],key:&str,platform:AppKind,primary:bool,weight:u8)->(usize,u8) {
+    let rank=saved.iter().position(|k|k==key)
+        .or_else(|| primary.then(|| saved.iter().position(|k| k==platform.rail_key())).flatten());
+    (rank.unwrap_or(usize::MAX),weight)
+}
+pub fn move_rail_row<T>(rows:&mut Vec<T>,from:usize,to:usize)->bool {
+    if from==to || from>=rows.len() || to>=rows.len() {return false;}
+    let item=rows.remove(from);rows.insert(to,item);true
+}
+#[test]
+fn workspace_dormant_and_running_rows_share_order() {
+    let mut rows=vec!["app:wechat".to_owned(),"qq:uin:223441234".to_owned(),"app:chatgpt".to_owned()];
+    assert!(move_rail_row(&mut rows,2,0));
+    assert_eq!(rows[0],"app:chatgpt");
+    assert!(rail_priority(&rows,"chatgpt:account:desktop",AppKind::ChatGpt,true,4)
+        < rail_priority(&rows,"qq:uin:223441234",AppKind::Qq,true,1));
+    assert!(rail_priority(&[],"app:wechat",AppKind::WeChat,true,0)
+        < rail_priority(&[],"chatgpt:account:desktop",AppKind::ChatGpt,true,4));
+}

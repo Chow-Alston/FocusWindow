@@ -1023,21 +1023,28 @@ impl Layout {
         }
     }
     pub fn unify_app_rows(&mut self, kinds: &[Kind]) {
-        let rows = std::mem::take(&mut self.account_rows);
-        self.account_rows = vec![[0.0; 4]; kinds.len()];
-        for (j, kind) in kinds.iter().enumerate() {
-            self.account_rows[j] = rows[j];
-            let i = workspace::AppKind::from_client_kind(*kind).index();
-            if !self.app_occupied[i] {
-                self.app_rows[i] = rows[j];
-                self.app_occupied[i] = true;
+        let mut hits:Vec<_>=(0..kinds.len()).map(Hit::Account).collect();
+        for (i,app) in workspace::SUPPORTED_APPS.into_iter().enumerate() {
+            if !kinds.contains(&app.client_kind()) {hits.push(Hit::App(i));}
+        }
+        self.assign_rail_rows(kinds,&hits);
+    }
+
+    pub fn assign_rail_rows(&mut self,kinds:&[Kind],hits:&[Hit]) {
+        let rows=std::mem::take(&mut self.account_rows);
+        self.account_rows=vec![[0.0;4];kinds.len()];
+        self.app_occupied=[false;3];
+        for (hit,row) in hits.iter().zip(rows) {
+            match *hit {
+                Hit::Account(j) => {
+                    self.account_rows[j]=row;
+                    let i=workspace::AppKind::from_client_kind(kinds[j]).index();
+                    if !self.app_occupied[i] {self.app_rows[i]=row;self.app_occupied[i]=true;}
+                }
+                Hit::App(i) => self.app_rows[i]=row,
+                _=>{}
             }
         }
-        let mut at = kinds.len();
-        for i in 0..3 {
-            if !self.app_occupied[i] { self.app_rows[i] = rows[at]; at += 1; }
-        }
-        debug_assert_eq!(at, rows.len());
     }
 
     pub fn hit_test_dip(&self, x: f32, y: f32) -> Hit {
@@ -1472,6 +1479,7 @@ pub struct HostView {
     pub focus: Hit,
     pub keyboard_focus: bool,
     pub drag: Option<(u64, usize)>,
+    pub drag_target: Hit,
     pub tile_scales: HashMap<u64, f32>,
     pub text_alpha: f32,
     pub reduced_motion: bool,
@@ -2984,6 +2992,9 @@ impl Canvas {
             let state = v.app_states[i];
             let hovered = v.hover == hit || v.pressed == hit;
             if hovered { self.fill(row, if v.collapsed { 20.0 } else { 0.0 }, p.rail_hover); }
+            if v.drag_target==hit && v.drag.is_some_and(|(id,_)|id != u64::MAX-i as u64) {
+                self.fill([row[0]+8.0,row[1],row[2]-16.0,2.5],1.2,p.indicator);
+            }
             let cx = row[0] + 32.0 + 4.0*v.rail_progress;
             let cy = row[1] + row[3] / 2.0;
             self.draw_platform_badge(cx - 20.0, cy - 20.0, 40.0, app.client_kind());
@@ -3014,7 +3025,7 @@ impl Canvas {
             let is_hover = v.hover == Hit::Account(idx);
             let is_pressed = v.pressed == Hit::Account(idx);
             let is_dragging = v.drag.is_some_and(|(id, _)| id == item.id);
-            let drop_target = v.drag.is_some_and(|(id, target)| id != item.id && target == idx);
+            let drop_target = v.drag.is_some_and(|(id, _)| id != item.id) && v.drag_target==Hit::Account(idx);
 
             if !v.collapsed && (is_active || is_hover || drop_target) {
                 self.fill(row, 0.0, p.rail_hover);
@@ -5818,4 +5829,15 @@ impl Drop for PaneMorph {
             }
         }
     }
+}
+
+#[test]
+fn workspace_mixed_rail_hit_geometry() {
+    let kinds=[Kind::Qq,Kind::WeChat];
+    let mut layout=compute_layout(1500,900,96,false,3,false,None,0.0);
+    layout.assign_rail_rows(&kinds,&[Hit::App(2),Hit::Account(1),Hit::Account(0)]);
+    assert!(layout.app_rows[2][1]<layout.account_rows[1][1]);
+    assert!(layout.account_rows[1][1]<layout.account_rows[0][1]);
+    let r=layout.app_rows[2];
+    assert_eq!(layout.hit_test_dip(r[0]+r[2]/2.0,r[1]+r[3]/2.0),Hit::App(2));
 }

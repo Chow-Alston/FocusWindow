@@ -188,6 +188,8 @@ pub struct Settings {
     pub window: Option<[i32; 4]>,
     pub maximized: bool,
     pub order: Vec<(String, String)>,
+    // Independent ordering for real accounts and dormant application slots.
+    pub rail_order: Vec<String>,
     pub notes: BTreeMap<String, String>,
     pub profiles: BTreeMap<String, AccountProfile>,
     pub auto_attach_authorized: Option<bool>,
@@ -204,6 +206,7 @@ impl Default for Settings {
             window: None,
             maximized: false,
             order: Vec::new(),
+            rail_order: Vec::new(),
             notes: BTreeMap::new(),
             profiles: BTreeMap::new(),
             auto_attach_authorized: None,

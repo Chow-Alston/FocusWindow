@@ -20,9 +20,9 @@ use windows_sys::Win32::{
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 #[allow(dead_code)]
 pub const DEFAULT_RELEASE_API: &str =
-    "https://api.github.com/repos/Chow-Alston/FocusWindow/releases/latest";
+    "https://api.github.com/repos/Chow-Alston/FocusWindow/releases?per_page=20";
 pub const DEFAULT_RELEASE_PAGE: &str =
-    "https://github.com/Chow-Alston/FocusWindow/releases/latest";
+    "https://github.com/Chow-Alston/FocusWindow/releases";
 const GITHUB_WEB_ORIGIN: &str = "https://github.com";
 const GITHUB_API_TAGS_BASE: &str =
     "https://api.github.com/repos/Chow-Alston/FocusWindow/releases/tags";
@@ -312,7 +312,7 @@ pub fn parse_startup_args<I: IntoIterator<Item = String>>(args: I) -> StartupArg
     out
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, serde::Serialize)]
 struct GithubRelease {
     tag_name: String,
     #[serde(default)]
@@ -327,7 +327,7 @@ struct GithubRelease {
     assets: Vec<GithubAsset>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, serde::Serialize)]
 struct GithubAsset {
     name: String,
     browser_download_url: String,
@@ -360,7 +360,9 @@ pub fn parse_release_json(
         .ok_or_else(|| UpdateError::InvalidResponse("当前版本号格式异常".into()))?;
     let remote = Version::parse(&rel.tag_name)
         .ok_or_else(|| UpdateError::InvalidResponse(format!("无法解析版本号 {}", rel.tag_name)))?;
-    if rel.draft || rel.prerelease || !is_newer_stable(&remote, &current) {
+    let preview_channel=current.prerelease.as_deref().is_some_and(|s|s.starts_with("preview."));
+    let eligible=if rel.prerelease {preview_channel && remote.prerelease.as_deref().is_some_and(|s|s.starts_with("preview.")) && remote>current} else {is_newer_stable(&remote,&current)};
+    if rel.draft || !eligible {
         return Ok(CheckOutcome::UpToDate {
             latest_tag: rel.tag_name,
             etag,
@@ -369,7 +371,7 @@ pub fn parse_release_json(
     let asset = rel
         .assets
         .into_iter()
-        .find(|a| a.name == ASSET_NAME)
+        .find(|a| a.name == ASSET_NAME || a.name == format!("FocusWindow-Workspace-v{}.exe",remote.normalized()))
         .ok_or(UpdateError::NoWindowsAsset)?;
     let sha256 = match asset.digest.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         Some(d) => Some(parse_sha256_digest(d)?),
@@ -943,7 +945,7 @@ fn check_release_api(
         }
         let next_etag = query_header_string(req.0, WINHTTP_QUERY_ETAG);
         let body = read_winhttp_body(req.0)?;
-        parse_release_json(&body, current_version, next_etag)
+        if api_url==DEFAULT_RELEASE_API {parse_release_list(&body,current_version,next_etag)} else {parse_release_json(&body, current_version, next_etag)}
     }
 }
 
@@ -1025,19 +1027,48 @@ fn check_release_via_redirect(
     })
 }
 
+fn parse_release_list(bytes:&[u8],current:&str,etag:Option<String>)->Result<CheckOutcome,UpdateError> {
+    let releases:Vec<GithubRelease>=serde_json::from_slice(bytes).map_err(|e|UpdateError::InvalidResponse(e.to_string()))?;
+    let current_version=Version::parse(current).ok_or_else(||UpdateError::InvalidResponse("当前版本号格式异常".into()))?;
+    let mut best:Option<(Version,ReleaseInfo)>=None;
+    let mut latest:Option<Version>=None;
+    for rel in releases {
+        if rel.draft {continue;}
+        let Some(version)=Version::parse(&rel.tag_name) else{continue;};
+        if !rel.prerelease || current_version.is_prerelease() {
+            if latest.as_ref().is_none_or(|v|version>*v){latest=Some(version.clone());}
+        }
+        let encoded=serde_json::to_vec(&rel).map_err(|e|UpdateError::InvalidResponse(e.to_string()))?;
+        match parse_release_json(&encoded,current,None) {
+            Ok(CheckOutcome::UpdateAvailable{info,..})=>{
+                // Only versioned files from our own fork; require GitHub asset SHA-256.
+                let prefix=format!("https://github.com/Chow-Alston/FocusWindow/releases/download/{}/",info.tag);
+                if info.download_url.starts_with(&prefix) && info.sha256.is_some() && info.asset_size>0 &&
+                    best.as_ref().is_none_or(|(v,_)|version>*v){best=Some((version,info));}
+            }
+            Ok(_) | Err(UpdateError::NoWindowsAsset)=>{},
+            Err(e)=>return Err(e)
+        }
+    }
+    if let Some((_,info))=best {Ok(CheckOutcome::UpdateAvailable{info,etag})}
+    else {Ok(CheckOutcome::UpToDate{latest_tag:latest.map(|v|v.normalized()).unwrap_or_else(||current.to_owned()),etag})}
+}
+#[test]
+fn workspace_preview_release_channel_handles_empty_and_versioned_assets() {
+    assert!(matches!(parse_release_list(b"[]","1.4.0-preview.7",None).unwrap(),CheckOutcome::UpToDate{..}));
+    let digest="a".repeat(64);
+    let body=format!(r#"[{{"tag_name":"v1.4.0-preview.8","prerelease":true,"assets":[{{"name":"FocusWindow-Workspace-v1.4.0-preview.8.exe","browser_download_url":"https://github.com/Chow-Alston/FocusWindow/releases/download/v1.4.0-preview.8/FocusWindow-Workspace-v1.4.0-preview.8.exe","size":1000,"digest":"sha256:{digest}"}}]}}]"#);
+    assert!(matches!(parse_release_list(body.as_bytes(),"1.4.0-preview.7",None).unwrap(),CheckOutcome::UpdateAvailable{..}));
+    assert!(matches!(parse_release_list(body.as_bytes(),"1.3.0",None).unwrap(),CheckOutcome::UpToDate{..}));
+}
+
 pub fn check_release(
     api_url: &str,
     etag: Option<&str>,
     current_version: &str,
 ) -> Result<CheckOutcome, UpdateError> {
     if api_url == DEFAULT_RELEASE_PAGE {
-        return check_release_via_redirect(
-            DEFAULT_RELEASE_PAGE,
-            GITHUB_API_TAGS_BASE,
-            GITHUB_EXPANDED_ASSETS_BASE,
-            GITHUB_WEB_ORIGIN,
-            current_version,
-        );
+        return check_release_api(DEFAULT_RELEASE_API,etag,current_version);
     }
     check_release_api(api_url, etag, current_version)
 }

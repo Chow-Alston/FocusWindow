@@ -1,4 +1,5 @@
 import Foundation
+import CoreGraphics
 
 enum Platform: String, CaseIterable, Codable {
     case wechat, qq, chatgpt
@@ -42,5 +43,16 @@ struct LayoutPolicy {
     }
     static func pair(_ a: Platform,_ b:Platform)->[Platform] {
         a.weight <= b.weight ? [a,b]:[b,a]
+    }
+}
+
+extension LayoutPolicy {
+    static func railOrder(_ saved:[String])->[Platform] {
+        var result:[Platform]=[]
+        for raw in saved {
+            if let p=Platform(rawValue:raw),!result.contains(p){result.append(p)}
+        }
+        for p in Platform.allCases where !result.contains(p){result.append(p)}
+        return result
     }
 }

@@ -575,7 +575,7 @@ impl App {
         updater::spawn_check(
             self.host,
             self.update_tx.clone(),
-            updater::DEFAULT_RELEASE_PAGE.to_owned(),
+            updater::DEFAULT_RELEASE_API.to_owned(),
             self.update_etag.clone(),
             manual,
         );
@@ -853,6 +853,63 @@ impl App {
             .collect()
     }
 
+    fn rail_client_key(c:&Client)->String {
+        c.account.clone().unwrap_or_else(||format!("runtime:{}:{}",workspace::AppKind::from_client_kind(c.kind).rail_key(),c.id))
+    }
+
+    // Row IDs are mapped to their old Account/App hit variants; ordering never changes
+    // native HWND identity or the active account just because a tile moved.
+    fn rail_entries(&self)->Vec<(ui::Hit,String,workspace::AppKind,bool,u8)> {
+        let vis=self.visible_indices();
+        let mut rows=Vec::new();
+        for app in workspace::SUPPORTED_APPS {
+            let peers:Vec<_>=vis.iter().enumerate().filter(|(_,i)|self.clients[**i].kind==app.client_kind()).collect();
+            if peers.is_empty() {
+                rows.push((ui::Hit::App(app.index()),app.rail_key().to_owned(),app,true,workspace::account_priority(app,None)));
+            } else {
+                let primary=peers.iter().min_by_key(|(_,i)| (self.clients[**i].weight(),self.clients[**i].id)).map(|(v,_)| *v);
+                for (v,i) in peers {
+                    let c=&self.clients[*i];
+                    rows.push((ui::Hit::Account(v),Self::rail_client_key(c),app,primary==Some(v),c.weight()));
+                }
+            }
+        }
+        rows.sort_by_key(|(_,key,app,primary,weight)|workspace::rail_priority(&self.settings.rail_order,key,*app,*primary,*weight));
+        rows
+    }
+
+    fn rail_hits(&self)->Vec<ui::Hit> {self.rail_entries().into_iter().map(|(hit,_,_,_,_)|hit).collect()}
+
+    fn rail_token(&self,hit:ui::Hit)->Option<u64> {
+        match hit {
+            ui::Hit::App(i) if i<3=>Some(u64::MAX-i as u64),
+            ui::Hit::Account(i)=>self.visible_indices().get(i).map(|&j|self.clients[j].id),
+            _=>None
+        }
+    }
+
+    unsafe fn move_rail_hit(&mut self,source:ui::Hit,target:ui::Hit)->bool {
+        if self.only_unread{return false;}
+        let mut rows=self.rail_entries();
+        let Some(from)=rows.iter().position(|r|r.0==source) else{return false;};
+        let Some(to)=rows.iter().position(|r|r.0==target) else{return false;};
+        if !workspace::move_rail_row(&mut rows,from,to){return false;}
+        let old=std::mem::take(&mut self.settings.rail_order);
+        let mut order=Vec::<String>::new();
+        for (_,key,app,primary,_) in rows {
+            // The application slot follows its primary account even while the app is closed.
+            if primary && key!=app.rail_key(){order.push(app.rail_key().to_owned());}
+            if !order.contains(&key){order.push(key);}
+        }
+        for key in old {
+            if !key.starts_with("runtime:") && !order.contains(&key){order.push(key);}
+        }
+        self.settings.rail_order=order;
+        self.save();
+        self.redraw_host();
+        true
+    }
+
     fn current(&self) -> Option<&Client> {
         self.active_index().and_then(|i| self.clients.get(i))
     }
@@ -1119,10 +1176,11 @@ impl App {
             cur_state,
             self.scroll_y,
         );
-        layout.unify_app_rows(&kinds);
+        let rail_hits=self.rail_hits();
+        layout.assign_rail_rows(&kinds,&rail_hits);
         if (self.rail_progress - if self.settings.collapsed { 0.0 } else { 1.0 }).abs() > 0.001 {
             let mut opposite = ui::compute_layout(r.right,r.bottom,dpi,!self.settings.collapsed,vis.len()+missing,self.only_unread,cur_state,self.scroll_y);
-            opposite.unify_app_rows(&kinds);
+            opposite.assign_rail_rows(&kinds,&rail_hits);
             let t = if self.settings.collapsed { self.rail_progress } else { 1.0-self.rail_progress };
             layout.blend_geometry(&opposite,t);
         }
@@ -1190,6 +1248,7 @@ impl App {
             focus: self.focus,
             keyboard_focus: self.keyboard_focus,
             drag: self.drag_active,
+            drag_target: self.drag_active.and_then(|(_,pos)|self.rail_hits().get(pos).copied()).unwrap_or_default(),
             tile_scales: self.tile_scales.clone(),
             text_alpha: self.text_alpha,
             reduced_motion: ui::reduced_motion(),
@@ -2561,7 +2620,12 @@ impl App {
             }
             if let Some(account) = res.account {
                 if self.clients[i].account.as_deref() != Some(account.as_str()) {
+                    let old_key=Self::rail_client_key(&self.clients[i]);
                     self.clients[i].account = Some(account);
+                    let new_key=Self::rail_client_key(&self.clients[i]);
+                    if let Some(pos)=self.settings.rail_order.iter().position(|key|*key==old_key) {
+                        if !self.settings.rail_order.contains(&new_key) {self.settings.rail_order[pos]=new_key;save_needed=true;}
+                    }
                     if self.clients[i].kind == Kind::Qq && self.clients[i].qq_number().is_some() {
                         let number = self.clients[i].qq_number().unwrap().to_owned();
                         self.clients[i].note = number;
@@ -2596,7 +2660,7 @@ impl App {
             self.clients.sort_by_key(|c| (self.settings.rank(c),c.start_time,c.pid,c.hwnd));
             let qq: Vec<_> = self.clients.iter().enumerate().filter(|(_,c)| c.kind == Kind::Qq).map(|(i,_)| i).collect();
             for x in 0..qq.len() { for y in x+1..qq.len() {
-                if self.clients[qq[x]].weight() > self.clients[qq[y]].weight() { self.clients.swap(qq[x],qq[y]); }
+                if self.settings.rail_order.is_empty() && self.clients[qq[x]].weight() > self.clients[qq[y]].weight() { self.clients.swap(qq[x],qq[y]); }
             } }
             if !self.split_manual {
                 if let Some([a,b]) = self.split_pair {
@@ -3882,40 +3946,18 @@ impl App {
             }
             VK_UP | VK_DOWN => {
                 self.keyboard_focus = true;
-                let vis = self.visible_indices();
-                if vis.is_empty() {
-                    return false;
+                let rows=self.rail_hits();
+                if rows.is_empty(){return false;}
+                let cur=rows.iter().position(|h|*h==self.focus).unwrap_or(0);
+                let next=if vk==VK_UP {cur.saturating_sub(1)} else {(cur+1).min(rows.len()-1)};
+                if ctrl && next!=cur && !self.only_unread {
+                    self.move_rail_hit(rows[cur],rows[next]);
+                    self.focus=rows[cur];
+                } else {self.focus=rows[next];}
+                if let ui::Hit::Account(i)=self.focus {
+                    self.focused_id=self.visible_indices().get(i).map(|&j|self.clients[j].id);
+                    self.ensure_visible_row(i);
                 }
-                let cur_vis = match self.focus {
-                    ui::Hit::Account(i) if i < vis.len() => i,
-                    _ => self
-                        .focused_id
-                        .and_then(|fid| vis.iter().position(|&idx| self.clients[idx].id == fid))
-                        .unwrap_or(0),
-                };
-                let next_vis = if vk == VK_UP {
-                    cur_vis.saturating_sub(1)
-                } else {
-                    (cur_vis + 1).min(vis.len() - 1)
-                };
-                if ctrl && !self.only_unread && next_vis != cur_vis {
-                    let from = vis[cur_vis];
-                    let to = vis[next_vis];
-                    let item = self.clients.remove(from);
-                    let id = item.id;
-                    self.clients.insert(to, item);
-                    self.focused_id = Some(id);
-                    self.focus = ui::Hit::Account(next_vis);
-                    self.settings.remember(&self.clients);
-                    self.save();
-                    self.refresh_list();
-                    self.layout();
-                    return true;
-                }
-                // 方向键仅移动焦点，绝不自动切换当前账号！
-                self.focused_id = Some(self.clients[vis[next_vis]].id);
-                self.focus = ui::Hit::Account(next_vis);
-                self.ensure_visible_row(next_vis);
                 self.redraw_host();
                 self.update_hover_card();
                 true
@@ -4106,7 +4148,7 @@ impl App {
                             y: ((lp >> 16) & 0xffff) as i16 as i32,
                         };
                         if (pt.x - start_pt.x).abs() > 4 || (pt.y - start_pt.y).abs() > 4 {
-                            if let ui::Hit::Account(target_vis) = hit {
+                            if let Some(target_vis)=self.rail_hits().iter().position(|h|*h==hit) {
                                 if self.drag_active != Some((drag_id, target_vis)) {
                                     self.drag_active = Some((drag_id, target_vis));
                                     self.redraw_host();
@@ -4225,16 +4267,11 @@ impl App {
                 if matches!(hit, ui::Hit::Account(_)) {
                     self.start_anim();
                 }
-                if let ui::Hit::Account(vis_i) = hit {
-                    let vis = self.visible_indices();
-                    if let Some(&idx) = vis.get(vis_i) {
-                        let pt = POINT {
-                            x: (lp & 0xffff) as i16 as i32,
-                            y: ((lp >> 16) & 0xffff) as i16 as i32,
-                        };
-                        self.drag_start = Some((self.clients[idx].id, pt, vis_i));
-                        SetCapture(w);
-                    }
+                if let Some(token)=self.rail_token(hit) {
+                    let pt=POINT{x:(lp & 0xffff) as i16 as i32,y:((lp>>16)&0xffff) as i16 as i32};
+                    let pos=self.rail_hits().iter().position(|h|*h==hit).unwrap_or(0);
+                    self.drag_start=Some((token,pt,pos));
+                    SetCapture(w);
                 } else if hit != ui::Hit::None && hit != ui::Hit::Caption {
                     SetCapture(w);
                 }
@@ -4259,35 +4296,17 @@ impl App {
                 if GetCapture() == w {
                     ReleaseCapture();
                 }
-                if let Some((drag_id, target_vis)) = drag_active {
-                    let vis = self.visible_indices();
-                    if !self.only_unread {
-                        if let (Some(from_idx), Some(&to_idx)) =
-                            (self.index_of(drag_id), vis.get(target_vis))
-                        {
-                            if from_idx != to_idx {
-                                let item = self.clients.remove(from_idx);
-                                self.clients.insert(to_idx, item);
-                                self.active_id = Some(drag_id);
-                                self.focused_id = Some(drag_id);
-                                self.settings.remember(&self.clients);
-                                self.save();
-                                self.refresh_list();
-                                self.layout();
-                                return Some(0);
-                            }
-                        }
+                if let Some((drag_id,target_vis))=drag_active {
+                    let hits=self.rail_hits();
+                    let source=hits.iter().copied().find(|h|self.rail_token(*h)==Some(drag_id));
+                    if let (Some(source),Some(&target))=(source,hits.get(target_vis)) {
+                        self.move_rail_hit(source,target);
                     }
                     self.redraw_host();
                     return Some(0);
                 }
-                if let Some((drag_id, _, _)) = drag_start {
-                    if let ui::Hit::Account(_) = hit {
-                        if let Some(idx) = self.index_of(drag_id) {
-                            self.select_account(idx);
-                            return Some(0);
-                        }
-                    }
+                if let Some((drag_id,_,_))=drag_start {
+                    if self.rail_token(hit)==Some(drag_id) {self.activate_hit(hit);return Some(0);}
                 }
                 if pressed == hit && hit != ui::Hit::None && hit != ui::Hit::Caption {
                     self.activate_hit(hit);

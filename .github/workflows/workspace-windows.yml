@@ -9,6 +9,8 @@ jobs:
   windows:
     runs-on: windows-latest
     timeout-minutes: 30
+    outputs:
+      packaged: ${{ steps.packaged.outputs.ready }}
     steps:
       - uses: actions/checkout@v4
       - name: Check Rust source
@@ -31,23 +33,33 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked --bin FocusWindow workspace_icon_morph_is_continuous_and_reversible
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked --bin FocusWindow workspace_dormant_and_running_rows_share_order
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked --bin FocusWindow workspace_mixed_rail_hit_geometry
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked --bin FocusWindow workspace_preview_release_channel_handles_empty_and_versioned_assets
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked --bin FocusWindow add_dialog_layout_and_hit_coordinates
       - name: Build release executable
         run: cargo build --locked --release --bin FocusWindow
       - name: Hash
         shell: pwsh
         run: |
-          $name = "FocusWindow-Workspace-v1.4.0-preview.7.exe"
+          $name = "FocusWindow-Workspace-v1.4.0-preview.8.exe"
           Copy-Item target/release/FocusWindow.exe "target/release/$name"
           $hash = (Get-FileHash "target/release/$name" -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  $name" | Set-Content -Encoding ascii "target/release/$name.sha256"
       - uses: actions/upload-artifact@v4
         with:
-          name: FocusWindow-Workspace-v1.4.0-preview.7-win-x64
+          name: FocusWindow-Workspace-v1.4.0-preview.8-win-x64
           path: |
-            target/release/FocusWindow-Workspace-v1.4.0-preview.7.exe
-            target/release/FocusWindow-Workspace-v1.4.0-preview.7.exe.sha256
+            target/release/FocusWindow-Workspace-v1.4.0-preview.8.exe
+            target/release/FocusWindow-Workspace-v1.4.0-preview.8.exe.sha256
           if-no-files-found: error
+      - name: Record packaged executable
+        id: packaged
+        shell: pwsh
+        run: '"ready=true" >> $env:GITHUB_OUTPUT'
       - name: Run isolated native window integration test
         run: cargo test --locked --test desktop workspace_login_and_split -- --exact --nocapture
   macos:
@@ -60,8 +72,44 @@ jobs:
         run: bash macos/build.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: FocusWindow-Workspace-v1.4.0-preview.7-macos-x64
+          name: FocusWindow-Workspace-v1.4.0-preview.8-macos-x64
           path: |
             macos/dist/*.zip
             macos/dist/*.sha256
           if-no-files-found: error
+  preview-release:
+    needs: [windows, macos]
+    if: ${{ always() && needs.windows.outputs.packaged == 'true' && needs.macos.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: FocusWindow-Workspace-v*-*x64
+          path: packages
+          merge-multiple: true
+      - name: Publish versioned preview assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WINDOWS_TEST_RESULT: ${{ needs.windows.result }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          [[ "$version" == *-preview.* ]]
+          tag="v$version"
+          win="FocusWindow-Workspace-$tag.exe"
+          mac="FocusWindow-Workspace-$tag-macos-x64.zip"
+          test -f "packages/$win"
+          test -f "packages/$mac"
+          test -f "packages/$win.sha256"
+          test -f "packages/$mac.sha256"
+          (cd packages; sha256sum -c "$win.sha256" "$mac.sha256")
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release already exists; never replace published assets."
+            exit 0
+          fi
+          gh release create "$tag" "packages/$win" "packages/$win.sha256" "packages/$mac" "packages/$mac.sha256" --target "$GITHUB_SHA" --title "FocusWindow $tag (Preview)" --notes "Experimental dual-platform build. Windows job result: $WINDOWS_TEST_RESULT (native integration may have failed even though executable compiled). macOS uses Accessibility window management, not Win32 embedding. Not real-client validated; install only for preview testing." --prerelease --draft --latest=false
+          gh release edit "$tag" --draft=false

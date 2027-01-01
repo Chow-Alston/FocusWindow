@@ -1,4 +1,5 @@
 import Foundation
+import CoreGraphics
 @main struct PolicyTests {
     static func main() {
         precondition(Platform.qq.defaultArguments == ["--disable-gpu"])
@@ -11,6 +12,7 @@ import Foundation
         let f=LayoutPolicy.frames(area:area,count:2)
         precondition(f.count==2 && f[0].maxX+8==f[1].minX && f[1].maxX==area.maxX)
         precondition(LayoutPolicy.frames(area:CGRect(x:0,y:0,width:700,height:600),count:2).count==1)
+        precondition(LayoutPolicy.railOrder(["chatgpt","wechat","chatgpt"]) == [.chatgpt,.wechat,.qq])
         print("macOS workspace policy tests passed")
     }
 }

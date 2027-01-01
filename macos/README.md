@@ -9,3 +9,5 @@ Native Swift/AppKit, macOS 14+, intended for macOS 15 x86_64. This is **native w
 5. Settings save independent app startup choices. ChatGPT fresh launch checks real HTTPS, optionally launches installed Clash Verge independently, never modifies proxy settings.
 
 Current scope: one AX window per platform. Multi-account identity, exact avatar, unread badges, two QQ accounts, native Windows-style icon crossfade and full embedding are not ported. SwiftShader compatibility and AX permissions/window sizes require physical testing. No claim of support for modified OS kernels or third-party clients. Both platform CI jobs share Cargo.toml version. macOS build does not alter Windows implementation.
+
+Sidebar: drag any application button or use its right-click Up/Down menu to change order, independently of its launch state. Order persists in UserDefaults. Current macOS build still manages at most one window per platform.

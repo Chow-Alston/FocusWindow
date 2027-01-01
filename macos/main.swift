@@ -50,11 +50,32 @@ private struct NativeWindow {
     let originalMinimized: Bool
     let platform: Platform
 }
+private final class RailOrderButton:NSButton {
+    var moved: ((NSPoint)->Void)?
+    override func mouseDown(with event:NSEvent) {
+        guard isEnabled else{return}
+        let origin=event.locationInWindow
+        var dragged=false
+        highlight(true)
+        while let next=NSApp.nextEvent(matching:[.leftMouseDragged,.leftMouseUp],until:.distantFuture,inMode:.eventTracking,dequeue:true) {
+            let point=next.locationInWindow
+            if abs(point.x-origin.x)>5 || abs(point.y-origin.y)>5 {dragged=true}
+            if next.type == .leftMouseUp {
+                highlight(false)
+                if dragged {moved?(point)}
+                else if bounds.contains(convert(point,from:nil)){performClick(nil)}
+                return
+            }
+        }
+        highlight(false)
+    }
+}
 private final class WorkspaceController:NSObject,NSApplicationDelegate,NSWindowDelegate {
     private let panel=NSPanel(contentRect:NSRect(x:0,y:0,width:220,height:400),styleMask:[.titled,.closable,.utilityWindow],backing:.buffered,defer:false)
     private let stack=NSStackView()
     private let status=NSTextField(wrappingLabelWithString:"原生窗口编排 · 尚未授权")
     private var buttons:[Platform:NSButton]=[:]
+    private var railOrder:[Platform]=Platform.allCases
     private var icons:[Platform:NSImage]=[:]
     private var autoButtons:[Platform:NSButton]=[:]
     private var managed:[Platform:NativeWindow]=[:]
@@ -94,9 +115,19 @@ private final class WorkspaceController:NSObject,NSApplicationDelegate,NSWindowD
         ])
         let header=NSButton(title:"工作空间  ▸",target:self,action:#selector(toggleRail))
         stack.addArrangedSubview(header)
-        for (index,platform) in Platform.allCases.enumerated() {
-            let button=NSButton(title:platform.label,target:self,action:#selector(clickPlatform(_:)))
-            button.tag=index;button.bezelStyle = .rounded
+        railOrder=LayoutPolicy.railOrder(prefs.stringArray(forKey:"railOrder") ?? [])
+        for platform in railOrder {
+            let button=RailOrderButton(frame:.zero)
+            button.title=platform.label;button.target=self;button.action=#selector(clickPlatform(_:))
+            button.tag=Platform.allCases.firstIndex(of:platform)!
+            button.bezelStyle = .rounded
+            button.moved={[weak self] point in self?.moveRail(platform,to:point)}
+            let menu=NSMenu()
+            for (title,action) in [("上移",#selector(moveUp(_:))),("下移",#selector(moveDown(_:)))] {
+                let item=NSMenuItem(title:title,action:action,keyEquivalent:"")
+                item.target=self;item.representedObject=platform.rawValue;menu.addItem(item)
+            }
+            button.menu=menu
             button.imagePosition = .imageLeading
             button.imageScaling = .scaleProportionallyDown
             button.toolTip=platform.label
@@ -125,6 +156,32 @@ private final class WorkspaceController:NSObject,NSApplicationDelegate,NSWindowD
         poll=Timer.scheduledTimer(withTimeInterval:0.6,repeats:true){[weak self] _ in self?.tick()}
         NotificationCenter.default.addObserver(self,selector:#selector(screenChanged),name:NSApplication.didChangeScreenParametersNotification,object:nil)
         if AXIsProcessTrusted() { startAuto() }
+    }
+
+    private func reorderRail(_ platform:Platform,index:Int) {
+        guard let from=railOrder.firstIndex(of:platform),index>=0,index<railOrder.count,from != index else{return}
+        railOrder.remove(at:from);railOrder.insert(platform,at:index)
+        prefs.set(railOrder.map{$0.rawValue},forKey:"railOrder")
+        for p in railOrder {
+            if let b=buttons[p]{stack.removeArrangedSubview(b);b.removeFromSuperview()}
+        }
+        for (i,p) in railOrder.enumerated() {
+            if let b=buttons[p]{stack.insertArrangedSubview(b,at:i+1);b.widthAnchor.constraint(equalTo:stack.widthAnchor).isActive=true}
+        }
+        updateUI()
+    }
+    private func moveRail(_ platform:Platform,to point:NSPoint) {
+        let local=stack.convert(point,from:nil)
+        guard let target=railOrder.indices.min(by:{a,b in
+            abs((buttons[railOrder[a]]?.frame.midY ?? 0)-local.y)<abs((buttons[railOrder[b]]?.frame.midY ?? 0)-local.y)
+        }) else{return}
+        reorderRail(platform,index:target)
+    }
+    @objc private func moveUp(_ sender:NSMenuItem) {
+        if let raw=sender.representedObject as? String,let p=Platform(rawValue:raw),let i=railOrder.firstIndex(of:p){reorderRail(p,index:i-1)}
+    }
+    @objc private func moveDown(_ sender:NSMenuItem) {
+        if let raw=sender.representedObject as? String,let p=Platform(rawValue:raw),let i=railOrder.firstIndex(of:p){reorderRail(p,index:i+1)}
     }
 
     private func tell(_ text:String) {
