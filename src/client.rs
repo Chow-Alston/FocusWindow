@@ -1177,7 +1177,12 @@ pub unsafe fn discover_qq_classic_count(embedded_qq_pids: &[u32]) -> usize {
 
 /// Recheck package identity and process creation time, not merely the PID.
 pub unsafe fn chatgpt_process_alive(pid:u32,started:u64)->bool {
-    identity(Kind::ChatGpt,null_mut(),pid).is_some_and(|(_,ts)|ts==started)
+    let h=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,0,pid);
+    if h.is_null(){return false;}
+    let mut exit=0;
+    let running=GetExitCodeProcess(h,&mut exit)!=0 && exit==259;
+    CloseHandle(h);
+    running && identity(Kind::ChatGpt,null_mut(),pid).is_some_and(|(_,ts)|ts==started)
 }
 pub unsafe fn discover() -> Vec<Client> { discover_managed(&[], &[]) }
 
@@ -1464,6 +1469,25 @@ impl Client {
             self.acknowledge();
         }
         self.tray_flash = active;
+        true
+    }
+    /// Rebind a replacement native window inside the existing host only after
+    /// verifying the same official package and process creation time.
+    pub unsafe fn rebind_chatgpt_child(&mut self)->bool {
+        if self.kind!=Kind::ChatGpt || self.valid(){return false;}
+        let Some(e)=self.embedded.as_ref() else{return false};
+        if IsWindow(self.hwnd)!=0 {return false;}
+        let child=pane_client_child(e.pane);
+        if child.is_null() || child==self.hwnd{return false;}
+        let mut pid=0;
+        GetWindowThreadProcessId(child,&mut pid);
+        if pid!=self.pid{return false;}
+        let Some((key,started))=identity(Kind::ChatGpt,child,pid) else{return false};
+        if started!=self.start_time{return false;}
+        self.hwnd=child;self.key=key;self.focus=null_mut();self.generation=next_generation();
+        e.post_attach_sync.set(PostAttachSync::Pending);
+        e.last_screen_pos.set(None);
+        self.request_chatgpt_reveal();
         true
     }
     pub unsafe fn valid(&self) -> bool {
@@ -1848,6 +1872,8 @@ impl Client {
                 }
             }
         }
+        // Never destroy an external replacement window together with its host pane.
+        if self.kind==Kind::ChatGpt && !pane_client_child(e.pane).is_null() {return false;}
         DestroyWindow(e.pane);
         if !e.surface.is_null() && IsWindow(e.surface) != 0 {
             DestroyWindow(e.surface);
@@ -2460,10 +2486,11 @@ impl Client {
             return;
         }
         // 缩放期间不改 Z-order；子窗贴合始终使用 SWP_ASYNCWINDOWPOS 异步投递，拖拽中跟手且不阻塞宿主。
+        let repaint_flags=if self.kind==Kind::ChatGpt {0}else{SWP_NOCOPYBITS};
         let z_flags = if reorder && !resizing {
-            SWP_NOACTIVATE | SWP_NOCOPYBITS
+            SWP_NOACTIVATE | repaint_flags
         } else {
-            SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOCOPYBITS
+            SWP_NOACTIVATE | SWP_NOZORDER | repaint_flags
         };
         let show_flag = if GetWindowLongW(e.pane, GWL_STYLE) as u32 & WS_VISIBLE == 0 {
             SWP_SHOWWINDOW
