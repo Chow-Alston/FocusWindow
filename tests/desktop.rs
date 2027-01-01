@@ -9348,6 +9348,21 @@ fn workspace_login_and_split() {
             send(host,WM_LBUTTONDOWN,1,pt);
             send(host,WM_LBUTTONUP,0,pt);
         };
+        // Native pane input, not sidebar toggles, drives temporary QQ expansion.
+        let pane_click=|w:HWND|{send(host,WM_APP+16,GetParent(w) as usize,100|(120<<16));};
+        let saved=send(host,QUERY_STATE,12,0);
+        assert_eq!(saved,50);
+        pane_click(main);
+        wait_for("non-QQ focus restores original divider",||two_panes(main,qq_window)
+            && send(host,QUERY_STATE,11,0)==saved);
+        let baseline=rect(GetParent(qq_window));
+        pane_click(qq_window);
+        wait_for("QQ focus enlarges right pane",||two_panes(main,qq_window)
+            && send(host,QUERY_STATE,11,0)==10 && rect(GetParent(qq_window)).left<baseline.left);
+        assert_eq!(send(host,QUERY_STATE,12,0),saved);
+        pane_click(main);
+        wait_for("QQ focus exit restores exact original geometry",||two_panes(main,qq_window)
+            && send(host,QUERY_STATE,11,0)==saved && rect(GetParent(qq_window)).left==baseline.left);
         // A hidden stale QQ main HWND in the same process must not become a third account.
         let stale=send(qq_window,MOCK_QQ_STALE_WINDOW,0,0) as HWND;
         assert!(!stale.is_null());
@@ -9391,5 +9406,51 @@ fn workspace_login_and_split() {
         drop(q);
         fs::remove_file(config).unwrap();
         fs::remove_file(qq).unwrap();
+    });
+}
+
+
+#[test]
+fn workspace_two_qq_focus_extremes() {
+    test_desktop("workspace-two-qq-focus", |exe,mock,label|unsafe {
+        let qq=exe.with_file_name("QQ.exe");
+        fs::copy(mock,&qq).unwrap();
+        let config=exe.with_extension("json");
+        fs::write(&config,r#"{"auto_attach_authorized":false,"auto_check_update":false,"workspace":{"auto_start_wechat":false,"auto_start_qq":false,"auto_start_chatgpt":false,"split":true,"split_percent":61}}"#).unwrap();
+        let q=spawn(&qq,"--exact mock_qq",label);
+        let (mut a,mut b)=(null_mut(),null_mut());
+        wait_for("two distinct QQ main HWNDs",||{
+            a=FindWindowW(w!("Chrome_WidgetWin_1"),w!("QQ (0)"));
+            b=FindWindowW(w!("Chrome_WidgetWin_1"),w!("[0] QQ"));
+            !a.is_null()&&!b.is_null()
+        });
+        let app=spawn(exe,"",label);
+        let host=find(&app,w!("FocusWindow.Host"));
+        wait_for("two QQ accounts discovered",||list_count(host)==2&&IsWindowVisible(host)!=0);
+        let dpi=GetDpiForWindow(host).max(96) as i32;
+        assert_ne!(SetWindowPos(host,null_mut(),0,0,1560*dpi/96,760*dpi/96,SWP_NOZORDER|SWP_NOACTIVATE),0);
+        click_account(host,0);
+        wait_for("first QQ attached",||GetAncestor(a,GA_ROOT)==host||GetAncestor(b,GA_ROOT)==host);
+        click_account(host,1);
+        let disjoint=||{
+            if GetAncestor(a,GA_ROOT)!=host||GetAncestor(b,GA_ROOT)!=host||!in_host(host,a)||!in_host(host,b){return false;}
+            let x=rect(GetParent(a));let y=rect(GetParent(b));
+            x.right<=y.left||y.right<=x.left
+        };
+        wait_for("both QQ native panes attached",disjoint);
+        let (left,right)=if rect(GetParent(a)).left<rect(GetParent(b)).left{(a,b)}else{(b,a)};
+        let width=|w:HWND|{let r=rect(GetParent(w));r.right-r.left};
+        let click=|w:HWND|{send(host,WM_APP+16,GetParent(w) as usize,100|(120<<16));};
+        for _ in 0..3 {
+            click(left);
+            wait_for("left QQ expands to right divider limit",||disjoint()&&send(host,QUERY_STATE,11,0)==90&&width(left)>width(right));
+            let lw=width(left);let rw=width(right);
+            click(right);
+            wait_for("right QQ expands to left divider limit",||disjoint()&&send(host,QUERY_STATE,11,0)==10&&width(right)==lw&&width(left)==rw);
+            assert_eq!(send(host,QUERY_STATE,12,0),61);
+            assert_eq!(list_count(host),2);
+        }
+        drop(app);drop(q);
+        fs::remove_file(config).unwrap();fs::remove_file(qq).unwrap();
     });
 }
