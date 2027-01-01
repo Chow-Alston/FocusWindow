@@ -285,6 +285,8 @@ struct App {
     split_pair: Option<[u64; 2]>,
     // Runtime-only: never write temporary QQ focus expansion into user settings.
     split_qq_focus: Option<u64>,
+    // Start, endpoints, shared frame ratio. Never persisted.
+    split_motion: Option<(Instant,u8,u8,u8)>,
     chatgpt_recover: Option<(u64,usize,u32,u64,bool)>,
     split_manual: bool,
     split_auto_collapsed: bool,
@@ -407,6 +409,7 @@ impl App {
             split_drag: false,
             split_pair: None,
             split_qq_focus: None,
+            split_motion: None,
             chatgpt_recover: None,
             split_manual: false,
             split_auto_collapsed: false,
@@ -999,6 +1002,7 @@ impl App {
             self.rail_progress = if self.settings.collapsed { 0.0 } else { 1.0 };
             self.swap_progress = if self.split_pair.is_some() && self.settings.workspace.split { 1.0 } else { 0.0 };
             self.swap_motion = None;
+            self.split_motion=None;
             self.clear_pane_motion();
             if self.anim_running {
                 KillTimer(self.host, ANIM_TIMER);
@@ -1023,6 +1027,7 @@ impl App {
             self.rail_progress = if self.settings.collapsed { 0.0 } else { 1.0 };
             self.clear_pane_motion();
             self.swap_motion = None;
+            self.split_motion=None;
             self.swap_progress = if self.split_slots(self.workspace_area()).is_some() {1.0} else {0.0};
             KillTimer(self.host, ANIM_TIMER);
             self.anim_running = false;
@@ -1064,6 +1069,19 @@ impl App {
             self.rail_progress += (target_rail-self.rail_progress)* (1.0-(1.0-step).powi(3));
         }
         if (self.rail_progress-target_rail).abs() < 0.003 { self.rail_progress = target_rail; } else { active = true; }
+        let mut divider_changed=false;
+        if let Some((started,from,to,frame))=self.split_motion {
+            let elapsed=started.elapsed().as_secs_f32()*1000.0;
+            let next=workspace::focus_divider_frame(from,to,elapsed);
+            divider_changed=next!=frame || elapsed>=workspace::FOCUS_DIVIDER_MS as f32;
+            if elapsed>=workspace::FOCUS_DIVIDER_MS as f32 {
+                self.split_motion=None;
+                self.control_guard=Some(Instant::now());
+            } else {
+                self.split_motion=Some((started,from,to,next));
+                active=true;
+            }
+        }
         let target_swap = if self.split_slots(self.workspace_area()).is_some() { 1.0 } else { 0.0 };
         self.swap_progress += (target_swap-self.swap_progress)*(1.0-(1.0-step).powi(3));
         if (self.swap_progress-target_swap).abs() < 0.003 { self.swap_progress = target_swap; } else { active = true; }
@@ -1080,8 +1098,9 @@ impl App {
         } else if pane_moving {
             active = true;
         }
-        if pane_moving || moving || (old_rail-self.rail_progress).abs()>0.0001 {
+        if pane_moving || moving || divider_changed || (old_rail-self.rail_progress).abs()>0.0001 {
             self.position_clients(self.workspace_area(),true);
+            self.sync_render();
             self.invalidate_host();
         }
         if !self.settings.collapsed && self.text_alpha < 0.995 {
@@ -1502,7 +1521,7 @@ impl App {
         area
     }
 
-    fn effective_split_percent(&self)->u8 {
+    fn target_split_percent(&self)->u8 {
         let side=self.split_pair.and_then(|pair| self.split_qq_focus.and_then(|id| {
             self.index_of(id).filter(|&i|self.clients[i].kind==Kind::Qq)?;
             pair.iter().position(|&p|p==id)
@@ -1510,11 +1529,24 @@ impl App {
         workspace::effective_split_percent(self.settings.workspace.split_percent,side)
     }
 
-    fn set_split_focus(&mut self,id:Option<u64>)->bool {
+    fn effective_split_percent(&self)->u8 {
+        self.split_motion.map(|(_,_,_,frame)|frame).unwrap_or_else(||self.target_split_percent())
+    }
+
+    unsafe fn set_split_focus(&mut self,id:Option<u64>,animate:bool)->bool {
+        let from=self.effective_split_percent();
         let next=id.filter(|id| self.settings.workspace.split && self.split_pair.is_some_and(|p|p.contains(id))
             && self.index_of(*id).is_some_and(|i| self.clients[i].kind==Kind::Qq && self.clients[i].embedded.is_some()));
         let changed=self.split_qq_focus!=next;
         self.split_qq_focus=next;
+        let to=self.target_split_percent();
+        if changed {
+            self.split_motion=None;
+            if animate && from!=to && !ui::reduced_motion() && self.split_slots(self.workspace_area()).is_some() {
+                self.split_motion=Some((Instant::now(),from,to,from));
+                self.start_anim();
+            }
+        }
         changed
     }
 
@@ -1544,6 +1576,7 @@ impl App {
         }
         self.split_pair = None;
         self.split_qq_focus=None;
+        self.split_motion=None;
         self.split_manual = false;
         self.swap_motion = None;
         self.begin_pane_motion(before);
@@ -1554,6 +1587,7 @@ impl App {
 
     unsafe fn swap_workspace(&mut self) {
         self.finish_pane_motion();
+        self.split_motion=None;
         let Some(slots) = self.split_slots(self.workspace_area()) else { return };
         if self.swap_motion.is_some() { return; }
         let ids = slots.map(|(i,_)| self.clients[i].id);
@@ -1572,6 +1606,7 @@ impl App {
         self.swap_motion = None;
         let remaining = self.split_pair.take().and_then(|pair| pair.into_iter().find(|other| *other != id));
         self.split_qq_focus=None;
+        self.split_motion=None;
         self.split_manual = false;
         if let Some(i) = self.index_of(id) { self.deactivate_client_to_host(&self.clients[i]); }
         self.active_id = remaining.filter(|other| self.index_of(*other).is_some());
@@ -1780,7 +1815,8 @@ impl App {
     }
 
     unsafe fn position_clients(&mut self, area: RECT, reorder: bool) {
-        let visible = self.current().is_some_and(|c| c.embedded.is_some());
+        let visible = !self.workspace_empty && IsWindowVisible(self.host)!=0 && IsIconic(self.host)==0
+            && (self.current().is_some_and(|c| c.embedded.is_some()) || self.split_slots(area).is_some());
         let active_idx = self.active_index();
         if let Some(motion) = &self.pane_motion {
             if IsIconic(self.host)!=0 || IsWindowVisible(self.host)==0 { return; }
@@ -1827,7 +1863,7 @@ impl App {
             }
             for (i, c) in self.clients.iter().enumerate() {
                 if active_idx != Some(i) {
-                    c.place(area, false, visible, self.resizing, reorder);
+                    c.place(area, false, visible && c.kind!=Kind::ChatGpt, self.resizing, reorder);
                 }
             }
         }
@@ -1856,7 +1892,7 @@ impl App {
 
     unsafe fn refit_embedded(&mut self) {
         KillTimer(self.host, FIT_TIMER);
-        if self.pane_motion.is_some() || self.swap_motion.is_some() { return; }
+        if self.pane_motion.is_some() || self.swap_motion.is_some() || self.split_motion.is_some() { return; }
         if self.resizing || IsIconic(self.host) != 0 || IsWindowVisible(self.host) == 0 {
             return;
         }
@@ -2014,7 +2050,7 @@ impl App {
     }
 
     unsafe fn sync_client_control(&mut self, i: usize) -> bool {
-        if self.pane_motion.is_some() || self.swap_motion.is_some() || self.client_drag.is_some() {
+        if self.pane_motion.is_some() || self.swap_motion.is_some() || self.split_motion.is_some() || self.client_drag.is_some() {
             return false;
         }
         if self.clients.get(i).is_some_and(|c| {
@@ -2171,7 +2207,8 @@ impl App {
         }
         self.active_id = Some(target_id);
         self.focused_id = Some(target_id);
-        self.set_split_focus(Some(target_id));
+        self.split_motion=None;
+        self.set_split_focus(Some(target_id),false);
         self.clients[i].request_chatgpt_reveal();
         if self.clients[i].embedded.is_some() { self.begin_pane_motion(before); }
         if activate && self.clients[i].embedded.is_some() {
@@ -2512,7 +2549,7 @@ impl App {
     }
 
     unsafe fn scan(&mut self) -> usize {
-        if self.resizing || self.drag_start.is_some() || self.pane_motion.is_some() || self.swap_motion.is_some() {
+        if self.resizing || self.drag_start.is_some() || self.pane_motion.is_some() || self.swap_motion.is_some() || self.split_motion.is_some() {
             return 0;
         }
         self.detach_classic_clients();
@@ -3024,7 +3061,7 @@ impl App {
     }
 
     unsafe fn sample(&mut self) {
-        if self.resizing || self.pane_motion.is_some() || self.swap_motion.is_some() || self.clients.is_empty() {
+        if self.resizing || self.pane_motion.is_some() || self.swap_motion.is_some() || self.split_motion.is_some() || self.clients.is_empty() {
             return;
         }
         if self.detach_classic_clients() {
@@ -3229,7 +3266,7 @@ impl App {
                 && primary_mouse_down() {
                 self.active_id=Some(self.clients[i].id);
                 self.focused_id=self.active_id;
-                if self.set_split_focus(self.active_id) {self.control_guard=Some(Instant::now());self.layout();}
+                if self.set_split_focus(self.active_id,true) {self.control_guard=Some(Instant::now());self.layout();}
             }
         }
         let c = &mut self.clients[i];
@@ -3355,7 +3392,7 @@ impl App {
     }
 
     unsafe fn handle_client_drag_event(&mut self, i: usize, event: u32) {
-        if self.pane_motion.is_some() || self.swap_motion.is_some() || self.resizing
+        if self.pane_motion.is_some() || self.swap_motion.is_some() || self.split_motion.is_some() || self.resizing
             || self.modal_open
             || IsWindowVisible(self.host) == 0
             || IsIconic(self.host) != 0
@@ -3535,7 +3572,7 @@ impl App {
                     self.finish_pane_motion();
                     self.active_id=Some(id);
                     self.focused_id=self.active_id;
-                    let changed=self.set_split_focus(Some(id));
+                    let changed=self.set_split_focus(Some(id),true);
                     self.clients[i].request_chatgpt_reveal();
                     if changed || self.clients[i].chatgpt_waiting_for_content() {
                         self.control_guard=Some(Instant::now());
@@ -4450,6 +4487,7 @@ impl App {
                     self.finish_pane_motion();
                     self.split_drag = true;
                     self.split_qq_focus=None;
+        self.split_motion=None;
                     SetCapture(w);
                     return Some(0);
                 }
