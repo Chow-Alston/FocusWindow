@@ -97,7 +97,10 @@ struct Mapping{path:PathBuf,stamp:Stamp,hash:String}
 struct Disk{version:u32,entries:BTreeMap<PathBuf,Entry>,accounts:BTreeMap<String,Mapping>}
 #[derive(Default)]
 struct Cache{disk:Disk,roots:Vec<PathBuf>,last:Option<Instant>,complete:bool}
+#[cfg(not(test))]
 fn state_path()->Option<PathBuf>{Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("FocusWindow").join("qq-avatar-index-v1.json"))}
+#[cfg(test)]
+fn state_path()->Option<PathBuf>{None}
 fn read_state()->Disk{
     let Some(p)=state_path() else{return Disk::default()};
     let mut b=Vec::new();
@@ -261,6 +264,9 @@ pub fn local_avatar(roots:Vec<PathBuf>,number:Option<&str>,fresh_identity:bool,r
     if !safe_mapping(&selected,&cache.disk.entries){return None;}
     let image=decode(&selected.path)?;
     if stamp(&selected.path)?!=selected.stamp{return None;}
+    let current=feature(image.0 as usize,image.1 as usize,&image.2)?;
+    let indexed=cache.disk.entries.get(&selected.path)?.feature.as_ref()?;
+    if distance(&current,indexed)>0.015{return None;}
     Some(image)
 }
 
@@ -303,6 +309,37 @@ mod tests{
         entries.insert("conflicting-copy".into(),entry("a",true,640,2));
         assert!(choose(&f,&entries).is_none());
         assert!(feature(32,32,&vec![255;32*32*4]).is_none());
+    }
+    fn bmp(side:usize,variant:u8)->Vec<u8>{
+        let pixels=pic(side,variant,false);
+        let mut b=vec![0u8;54];
+        b[..2].copy_from_slice(b"BM");
+        b[2..6].copy_from_slice(&((54+pixels.len()) as u32).to_le_bytes());
+        b[10..14].copy_from_slice(&54u32.to_le_bytes());
+        b[14..18].copy_from_slice(&40u32.to_le_bytes());
+        b[18..22].copy_from_slice(&(side as i32).to_le_bytes());
+        b[22..26].copy_from_slice(&(-(side as i32)).to_le_bytes());
+        b[26..28].copy_from_slice(&1u16.to_le_bytes());
+        b[28..30].copy_from_slice(&32u16.to_le_bytes());
+        b[34..38].copy_from_slice(&(pixels.len() as u32).to_le_bytes());
+        b.extend(pixels);b
+    }
+    #[test]fn qq_cache_offline_match_and_mapping(){
+        let root=std::env::temp_dir().join(format!("fw-qq-offline-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
+        let d=root.join("account").join("nt_qq").join("nt_data").join("avatar").join("user").join("ab");
+        fs::create_dir_all(&d).unwrap();
+        let p=d.join("b_abcdef0123456789abcdef0123456789");
+        let small=d.join("s_abcdef0123456789abcdef0123456789");
+        fs::write(&p,bmp(640,0)).unwrap();fs::write(&small,bmp(96,0)).unwrap();
+        let reference=pic(32,0,true);
+        let result=local_avatar(vec![root.clone()],Some("100001"),true,Some((32,&reference))).unwrap();
+        assert_eq!((result.0,result.1),(640,640));
+        assert!(local_avatar(vec![root.clone()],Some("100002"),false,None).is_none());
+        assert!(local_avatar(vec![root.clone()],Some("100001"),false,None).is_some());
+        let changed=pic(32,2,false);
+        assert!(local_avatar(vec![root.clone()],Some("100001"),false,Some((32,&changed))).is_none());
+        assert!(local_avatar(vec![root.clone()],Some("100001"),false,None).is_none());
+        fs::remove_dir_all(root).unwrap();
     }
     #[test]fn qq_cache_custom_root_and_invalidation(){
         let root=std::env::temp_dir().join(format!("fw-qq-cache-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
