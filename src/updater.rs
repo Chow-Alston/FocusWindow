@@ -770,12 +770,12 @@ fn qq_avatar_download(url: &str) -> Option<Vec<u8>> {
     }
 }
 
-pub fn qq_avatar_candidates(number: &str) -> Vec<Vec<u8>> {
+pub fn qq_avatar_candidates(number: &str) -> Vec<(usize,Vec<u8>)> {
     // Parallel requests run off the UIA worker; compare actual decoded dimensions.
     std::thread::scope(|scope| {
         let tasks: Vec<_> = qq_avatar_urls(number).into_iter()
             .map(|url| scope.spawn(move || qq_avatar_download(&url))).collect();
-        tasks.into_iter().filter_map(|t| t.join().ok().flatten()).collect()
+        tasks.into_iter().enumerate().filter_map(|(i,t)| t.join().ok().flatten().map(|bytes|(i,bytes))).collect()
     })
 }
 
