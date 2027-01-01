@@ -9270,6 +9270,9 @@ fn workspace_login_and_split() {
             qq_window = FindWindowW(w!("Chrome_WidgetWin_1"), w!("QQ"));
             !login.is_null() && !qq_window.is_null()
         });
+        // Regression: QQ must be discovered from a minimized HWND without user restore.
+        ShowWindowAsync(qq_window, SW_MINIMIZE);
+        wait_for("QQ minimized before FocusWindow startup", || IsIconic(qq_window) != 0);
         let app = spawn(exe, "", label);
         let host = find(&app, w!("FocusWindow.Host"));
         wait_for("enabled WeChat captured before login", || {
