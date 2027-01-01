@@ -1,6 +1,6 @@
 [package]
 name = "multi-open-wechat"
-version = "1.4.0-preview.5"
+version = "1.4.0-preview.6"
 edition = "2021"
 publish = false
 

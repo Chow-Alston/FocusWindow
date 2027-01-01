@@ -269,6 +269,8 @@ struct PaneMotion {
     started: Instant,
     // (stable client id, old rectangle, destination rectangle, leaving)
     entries: Vec<(u64, RECT, RECT, bool)>,
+    morph_ids: Vec<u64>,
+    overlays: HashMap<u64, ui::PaneMorph>,
 }
 
 struct App {
@@ -994,7 +996,7 @@ impl App {
         if self.swap_motion.is_some_and(|(t,_,_)| t.elapsed() >= Duration::from_millis(260)) { self.swap_motion = None; }
         if self.swap_motion.is_some() { active = true; }
         let pane_moving = self.pane_motion.is_some();
-        let pane_done = self.pane_motion.as_ref().is_some_and(|m| m.started.elapsed() >= Duration::from_millis(240));
+        let pane_done = self.pane_motion.as_ref().is_some_and(|m| m.started.elapsed() >= Duration::from_millis(workspace::PANE_MOTION_MS));
         if pane_done {
             self.pane_motion = None;
             self.layout();
@@ -1504,28 +1506,34 @@ impl App {
                 let width=r.right-r.left;
                 return RECT{left:area.right,top:r.top,right:area.right+width,bottom:r.bottom};
             }
-            let y=vis.iter().position(|&i| self.clients[i].id==id)
-                .and_then(|i| layout.account_rows.get(i))
-                .map(|row| ui::dip_to_px_rect(*row,layout.dpi))
-                .map(|rr| (rr.top+rr.bottom)/2).unwrap_or((r.top+r.bottom)/2);
+            let row=vis.iter().position(|&i| self.clients[i].id==id)
+                .and_then(|i| layout.account_rows.get(i));
             let size=ui::scale(40,layout.dpi);
+            let (x,y)=row.map(|row| {
+                let rr=ui::dip_to_px_rect(*row,layout.dpi);
+                let cx=rr.left+((32.0+4.0*self.rail_progress)*layout.dpi as f32/96.0).round() as i32;
+                (cx-size/2,(rr.top+rr.bottom)/2)
+            }).unwrap_or((area.left,(r.top+r.bottom)/2));
             let top=(y-size/2).clamp(area.top,(area.bottom-size).max(area.top));
-            RECT{left:area.left,top,right:area.left+size,bottom:top+size}
+            RECT{left:x,top,right:x+size,bottom:top+size}
         };
         let mut entries=Vec::new();
+        let mut morph_ids=Vec::new();
         for (id,r) in &after {
+            if !before_ids.contains(id) { morph_ids.push(*id); }
             let from=before.iter().find(|(old,_)| old==id).map(|(_,r)| *r)
                 .unwrap_or_else(|| anchor(*id,*r,after.len()==2 && after[1].0==*id));
             entries.push((*id,from,*r,false));
         }
         for (id,r) in &before {
             if !after_ids.contains(id) {
+                morph_ids.push(*id);
                 let to=anchor(*id,*r,before.len()==2 && before[1].0==*id);
                 entries.push((*id,*r,to,true));
             }
         }
         if !entries.is_empty() {
-            self.pane_motion=Some(PaneMotion{started:Instant::now(),entries});
+            self.pane_motion=Some(PaneMotion{started:Instant::now(),entries,morph_ids,overlays:HashMap::new()});
             self.start_anim();
         }
     }
@@ -1651,19 +1659,35 @@ impl App {
         let active_idx = self.active_index();
         if let Some(motion) = &self.pane_motion {
             if IsIconic(self.host)!=0 || IsWindowVisible(self.host)==0 { return; }
-            let t=workspace::transition_progress(motion.started.elapsed().as_secs_f32()*1000.0,240.0);
+            let t=workspace::transition_progress(motion.started.elapsed().as_secs_f32()*1000.0,workspace::PANE_MOTION_MS as f32);
             let as_area=|r:RECT| workspace::Area{x:r.left,y:r.top,width:r.right-r.left,height:r.bottom-r.top};
-            let mut frames: Vec<_>=motion.entries.iter().filter_map(|(id,a,b,_)| {
+            let mut frames: Vec<_>=motion.entries.iter().filter_map(|(id,a,b,leaving)| {
                 let i=self.index_of(*id)?;
                 let r=workspace::lerp_area(as_area(*a),as_area(*b),t);
-                Some((i,RECT{left:r.x,top:r.y,right:r.x+r.width,bottom:r.y+r.height}))
+                let reveal=motion.morph_ids.contains(id).then_some(if *leaving {1.0-t} else {t});
+                Some((i,RECT{left:r.x,top:r.y,right:r.x+r.width,bottom:r.y+r.height},reveal))
             }).collect();
             // Never raise an unrelated parked pane. High weight is drawn last/on top.
             for (i,c) in self.clients.iter().enumerate() {
-                if !frames.iter().any(|(j,_)| *j==i) { c.place(area,false,false,false,false); }
+                if !frames.iter().any(|(j,_,_)| *j==i) { c.place(area,false,false,false,false); }
             }
-            frames.sort_by_key(|(i,_)| std::cmp::Reverse(self.clients[*i].weight()));
-            for (i,r) in frames { self.clients[i].place(r,true,true,false,true); }
+            frames.sort_by_key(|(i,_,_)| std::cmp::Reverse(self.clients[*i].weight()));
+            for (i,r,reveal) in frames {
+                let c=&self.clients[i];
+                c.place(r,true,true,false,true);
+                if let (Some(reveal),Some(e))=(reveal,c.embedded.as_ref()) {
+                    if !c.parked() && c.valid() {
+                        if let Some(motion)=self.pane_motion.as_mut() {
+                            if !motion.overlays.contains_key(&c.id) {
+                                if let Some(overlay)=ui::PaneMorph::new(e.pane,ui::ItemView::from(c),self.dark) {
+                                    motion.overlays.insert(c.id,overlay);
+                                }
+                            }
+                            if let Some(overlay)=motion.overlays.get_mut(&c.id) { overlay.show(reveal); }
+                        }
+                    }
+                }
+            }
             return;
         }
         if let Some(mut slots) = self.split_slots(area) {

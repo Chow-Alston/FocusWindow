@@ -5695,3 +5695,127 @@ fn workspace_account_order_is_not_grouped_by_platform() {
     assert!(layout.account_rows.windows(2).all(|r| r[0][1] < r[1][1]));
     assert_eq!(layout.app_rows[2], layout.account_rows[3]);
 }
+
+struct PaneMorphData {
+    item: ItemView,
+    dark: bool,
+    canvas: Canvas,
+}
+
+unsafe extern "system" fn pane_morph_proc(w: HWND, msg: u32, wp: usize, lp: isize) -> isize {
+    let data=GetWindowLongPtrW(w,GWLP_USERDATA) as *mut PaneMorphData;
+    match msg {
+        WM_NCHITTEST => return HTTRANSPARENT as isize,
+        WM_MOUSEACTIVATE => return MA_NOACTIVATE as isize,
+        WM_ERASEBKGND => return 1,
+        WM_PAINT if !data.is_null() => {
+            let mut ps=PAINTSTRUCT::default();
+            let dc=BeginPaint(w,&mut ps);
+            let st=&mut *data;
+            let r=rect(w);
+            let dpi=GetDpiForWindow(w).max(96);
+            if st.canvas.begin(dc,r,dpi) {
+                let k=96.0/dpi as f32;
+                let width=r.right as f32*k;
+                let height=r.bottom as f32*k;
+                let p=palette(st.dark);
+                st.canvas.clear(p.paper);
+                let side=(width.min(height)*0.82).min(84.0).max(1.0);
+                let x=(width-side)*0.5;
+                let y=(height-side)*0.5;
+                if st.item.kind==Kind::ChatGpt || (st.item.account_avatar.is_none() && st.item.avatar_path.is_none()) {
+                    st.canvas.draw_platform_badge(x,y,side,st.item.kind);
+                } else {
+                    st.canvas.draw_item_avatar(&st.item,[x,y,side,side],side,1.0);
+                }
+                st.canvas.finish(w);
+            }
+            EndPaint(w,&ps);
+            return 0;
+        }
+        WM_NCDESTROY if !data.is_null() => {
+            SetWindowLongPtrW(w,GWLP_USERDATA,0);
+            drop(Box::from_raw(data));
+        }
+        _=>{}
+    }
+    DefWindowProcW(w,msg,wp,lp)
+}
+
+/// A temporary transparent, nonactivating child of our pane, never a layer on the foreign HWND.
+/// No screenshot/PrintWindow and no reading application content.
+pub struct PaneMorph {
+    hwnd: HWND,
+    pane: HWND,
+    rounded: bool,
+    last_radius: i32,
+    last_size: (i32,i32),
+}
+impl PaneMorph {
+    pub unsafe fn new(pane:HWND,item:ItemView,dark:bool)->Option<Self> {
+        if pane.is_null() || IsWindow(pane)==0 {return None;}
+        let canvas=Canvas::new().ok()?;
+        let cls=w!("FocusWindow.PaneMorph");
+        let module=GetModuleHandleW(null());
+        let wc=WNDCLASSW {hInstance:module,lpfnWndProc:Some(pane_morph_proc),lpszClassName:cls,..Default::default()};
+        RegisterClassW(&wc);
+        let hwnd=CreateWindowExW(WS_EX_LAYERED|WS_EX_NOACTIVATE|WS_EX_TRANSPARENT,
+            cls,null(),WS_CHILD|WS_CLIPSIBLINGS,0,0,1,1,pane,null_mut(),module,null());
+        if hwnd.is_null(){return None;}
+        if SetLayeredWindowAttributes(hwnd,0,255,LWA_ALPHA)==0 {
+            DestroyWindow(hwnd);return None;
+        }
+        let data=Box::into_raw(Box::new(PaneMorphData{item,dark,canvas}));
+        SetWindowLongPtrW(hwnd,GWLP_USERDATA,data as isize);
+        Some(Self{hwnd,pane,rounded:false,last_radius:-1,last_size:(0,0)})
+    }
+
+    pub unsafe fn show(&mut self,reveal:f32) {
+        if IsWindow(self.hwnd)==0 || GetParent(self.hwnd)!=self.pane {return;}
+        let r=rect(self.pane);
+        let (w,h)=(r.right,r.bottom);
+        if w<=0 || h<=0 {return;}
+        let alpha=workspace::icon_morph_alpha(reveal);
+        // Clip only FocusWindow's own pane, not the foreign window. Reset on every exit path.
+        let dpi=GetDpiForWindow(self.pane).max(96) as i32;
+        let radius=((scale(16,dpi) as f32*(1.0-reveal.clamp(0.0,1.0))).round() as i32)
+            .min(w/2).min(h/2).max(0);
+        if radius!=self.last_radius || (w,h)!=self.last_size {
+            if radius>0 {
+                let region=CreateRoundRectRgn(0,0,w+1,h+1,radius*2,radius*2);
+                if !region.is_null(){
+                    if SetWindowRgn(self.pane,region,1)!=0 {self.rounded=true;}
+                    else {DeleteObject(region);}
+                }
+            } else if self.rounded {
+                SetWindowRgn(self.pane,null_mut(),1);
+                self.rounded=false;
+            }
+            self.last_radius=radius;
+            self.last_size=(w,h);
+        }
+        if alpha==0 {
+            ShowWindow(self.hwnd,SW_HIDE);
+            return;
+        }
+        if SetLayeredWindowAttributes(self.hwnd,0,alpha,LWA_ALPHA)==0 {
+            ShowWindow(self.hwnd,SW_HIDE);
+            return;
+        }
+        SetWindowPos(self.hwnd,HWND_TOP,0,0,w,h,SWP_NOACTIVATE|SWP_SHOWWINDOW);
+        InvalidateRect(self.hwnd,null(),0);
+        UpdateWindow(self.hwnd);
+    }
+}
+impl Drop for PaneMorph {
+    fn drop(&mut self) {
+        unsafe {
+            if IsWindow(self.hwnd)!=0 && GetParent(self.hwnd)==self.pane {
+                if self.rounded && IsWindow(self.pane)!=0 {
+                    SetWindowRgn(self.pane,null_mut(),1);
+                }
+                DestroyWindow(self.hwnd);
+            }
+        }
+    }
+}

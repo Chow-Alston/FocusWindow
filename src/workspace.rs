@@ -317,3 +317,18 @@ fn workspace_rectangular_motion_endpoints() {
     assert_eq!(transition_progress(120.0,240.0),0.5);
     assert_eq!(transition_progress(300.0,240.0),1.0);
 }
+
+pub const PANE_MOTION_MS: u64 = 300;
+/// Reveal the live pane early, with no abrupt switch between the icon and application.
+pub fn icon_morph_alpha(reveal: f32) -> u8 {
+    let t=((reveal-0.12)/0.64).clamp(0.0,1.0);
+    ((1.0-t*t*(3.0-2.0*t))*255.0).round() as u8
+}
+#[test]
+fn workspace_icon_morph_is_continuous_and_reversible() {
+    assert_eq!(icon_morph_alpha(0.0),255);
+    assert_eq!(icon_morph_alpha(1.0),0);
+    assert!((1..255).contains(&icon_morph_alpha(0.44)));
+    let values:Vec<_>=(0..=100).map(|i| icon_morph_alpha(i as f32/100.0)).collect();
+    assert!(values.windows(2).all(|w| w[0]>=w[1]));
+}
