@@ -1699,14 +1699,13 @@ impl App {
     }
 
     unsafe fn sync_surfaces(&mut self) -> SyncOutcome {
-        let live = IsWindowVisible(self.host) != 0
-            && IsIconic(self.host) == 0
-            && self.current().is_some_and(|c| c.embedded.is_some());
         let mut outcome = SyncOutcome::default();
         let mut probe_parked = false;
         let area = if self.pane_motion.is_some() { ui::embed_area(self.host,self.settings.collapsed) } else { self.workspace_area() };
         let active_idx = self.active_index();
         let slots = self.split_slots(area);
+        let live = !self.workspace_empty && IsWindowVisible(self.host) != 0 && IsIconic(self.host) == 0
+            && (slots.is_some() || self.current().is_some_and(|c| c.embedded.is_some() && c.valid()));
         // 先迁回并贴合显示活动窗，再停靠其余窗口，避免短暂暴露主窗 DComp 底色或标脏右侧客户区。
         if live {
             if let Some(a) = active_idx {
@@ -2155,6 +2154,12 @@ impl App {
     unsafe fn select(&mut self, i: usize, activate: bool) {
         if i >= self.clients.len() {
             return;
+        }
+        if self.clients[i].kind==Kind::ChatGpt && self.clients[i].embedded.is_some() && !self.clients[i].valid() {
+            if !self.clients[i].rebind_chatgpt_child() {
+                self.show_toast("ChatGPT 原生窗口正在恢复，请稍后再选择");
+                return;
+            }
         }
         if self.clients[i].hidden_by_close() {
             self.avoid_hidden_by_close(i);
@@ -2640,7 +2645,7 @@ impl App {
                     }
                 }
             }
-            if c.kind==Kind::ChatGpt && c.embedded.is_some() {
+            if c.kind==Kind::ChatGpt && c.embedded.is_some() && c.valid() {
                 if let Some((id,number,_,_,was_active))=self.chatgpt_recover.take() {
                     c.id=id; c.number=number;
                     if was_active && !self.workspace_empty { self.active_id=Some(id); }
@@ -4283,6 +4288,7 @@ impl App {
                     9 => self.qq_classic_count as isize,
                     11 => self.effective_split_percent() as isize,
                     12 => self.settings.workspace.split_percent as isize,
+                    13 => self.split_motion.is_some() as isize,
                     10 => RENDER.with(|c| {
                         c.try_borrow()
                             .ok()
@@ -4487,7 +4493,7 @@ impl App {
                     self.finish_pane_motion();
                     self.split_drag = true;
                     self.split_qq_focus=None;
-        self.split_motion=None;
+                    self.split_motion=None;
                     SetCapture(w);
                     return Some(0);
                 }
@@ -4756,12 +4762,14 @@ impl App {
             client::PANE_INPUT => self.handle_pane_input(wp as HWND),
             CLIENT_EVENT => self.client_event(wp as u32, lp as HWND),
             WM_ENTERSIZEMOVE => {
+                self.split_motion=None;
                 self.finish_pane_motion();
                 self.resizing = true;
                 badge::set_paused(true);
                 KillTimer(w, FIT_TIMER);
             }
             WM_SIZE if wp as u32 == SIZE_MINIMIZED => {
+                self.split_motion=None;
                 self.clear_pane_motion();
                 KillTimer(w, FAST_BADGE_TIMER);
                 self.clear_toast();
@@ -4774,6 +4782,7 @@ impl App {
                 self.taskbar_badge.reapply(w, self.total_unread());
             }
             WM_SIZE if wp as u32 != SIZE_MINIMIZED => {
+                self.split_motion=None;
                 self.clear_pane_motion();
                 KillTimer(w, PARK_TIMER);
                 self.expire_toast_if_due();
@@ -4790,6 +4799,7 @@ impl App {
                 return None;
             }
             WM_SHOWWINDOW if wp == 0 => {
+                self.split_motion=None;
                 self.clear_pane_motion();
                 KillTimer(w, FIT_TIMER);
                 KillTimer(w, FAST_BADGE_TIMER);
@@ -4802,6 +4812,7 @@ impl App {
                 return None;
             }
             WM_DISPLAYCHANGE => {
+                self.split_motion=None;
                 self.clear_pane_motion();
                 RENDER.with(|cell| {
                     if let Ok(mut s) = cell.try_borrow_mut() {
@@ -4824,6 +4835,7 @@ impl App {
                 self.layout_inner(false);
             }
             WM_DPICHANGED => {
+                self.split_motion=None;
                 self.clear_pane_motion();
                 let r = *(lp as *const RECT);
                 SetWindowPos(
