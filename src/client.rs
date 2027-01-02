@@ -2287,6 +2287,8 @@ impl Client {
             return true;
         }
         if self.kind==Kind::ChatGpt {
+            // Never apply child-local coordinates to a window that escaped its parent.
+            if GetAncestor(self.hwnd,GA_PARENT)!=e.pane || GetWindowLongW(self.hwnd,GWL_STYLE) as u32 & WS_CHILD==0 {return false;}
             if IsWindowVisible(e.pane)==0 {return true;}
             if self.chatgpt_waiting_for_content() {
                 let now=Instant::now();
@@ -2326,6 +2328,8 @@ impl Client {
         // asynchronous fit request; a renderer minimum-size constraint must not
         // produce an endless resize storm or move the top-level window on screen.
         if self.kind==Kind::ChatGpt {
+            // A stale popup/reparent event can occur between the initial check and fit.
+            if GetAncestor(self.hwnd,GA_PARENT)!=e.pane || GetWindowLongW(self.hwnd,GWL_STYLE) as u32 & WS_CHILD==0 {return false;}
             let x=-ins.left-pad;let y=-ins.top;
             let aligned=self.content_rect().is_some_and(|cr| EqualRect(&cr,&pane_r)!=0);
             if aligned {

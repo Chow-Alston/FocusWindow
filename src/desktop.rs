@@ -195,6 +195,24 @@ pub struct Settings {
     pub auto_attach_authorized: Option<bool>,
     #[serde(default = "default_true")]
     pub auto_check_update: bool,
+    pub update_interval_minutes: u32,
+}
+
+pub const UPDATE_INTERVALS: [u32;8] = [15,30,60,120,360,720,1440,10080];
+pub fn update_interval(minutes:u32)->u32 {
+    if UPDATE_INTERVALS.contains(&minutes) {minutes}else{360}
+}
+pub fn update_interval_label(minutes:u32)->String {
+    match update_interval(minutes) {
+        15=>"15 分钟".into(),30=>"30 分钟".into(),1440=>"1 天".into(),10080=>"7 天".into(),h=>format!("{} 小时",h/60)
+    }
+}
+#[test]
+fn update_interval_migration_and_validation() {
+    let old: Settings=serde_json::from_str("{}").unwrap();
+    assert_eq!(old.update_interval_minutes,360);
+    assert_eq!(update_interval(0),360);
+    for n in UPDATE_INTERVALS {assert_eq!(update_interval(n),n);}
 }
 
 impl Default for Settings {
@@ -211,6 +229,7 @@ impl Default for Settings {
             profiles: BTreeMap::new(),
             auto_attach_authorized: None,
             auto_check_update: true,
+            update_interval_minutes: 360,
         }
     }
 }

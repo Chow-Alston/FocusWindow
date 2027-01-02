@@ -58,7 +58,6 @@ const UPDATE_DELAY_TIMER: usize = 13;
 const UPDATE_PERIOD_TIMER: usize = 14;
 const FAST_BADGE_TIMER: usize = 15;
 const UPDATE_DELAY_MS: u32 = 30_000;
-const UPDATE_PERIOD_MS: u32 = 6 * 60 * 60 * 1000;
 const WECHAT_FAST_BADGE_MS: u32 = 280;
 const QQ_FAST_BADGE_MS: u32 = 380;
 const FIT_RETRY_MS: u32 = 120;
@@ -554,6 +553,7 @@ impl App {
             autostart: desktop::autostart(),
             auto_attach: self.settings.auto_attach_enabled(),
             auto_check_update: self.settings.auto_check_update,
+            update_interval_minutes: self.settings.update_interval_minutes,
             workspace: self.settings.workspace.clone(),
             current_version: updater::CURRENT_VERSION.to_owned(),
             update: self.update_view(),
@@ -566,7 +566,7 @@ impl App {
             if initial {
                 SetTimer(self.host, UPDATE_DELAY_TIMER, UPDATE_DELAY_MS, None);
             }
-            SetTimer(self.host, UPDATE_PERIOD_TIMER, UPDATE_PERIOD_MS, None);
+            SetTimer(self.host, UPDATE_PERIOD_TIMER, desktop::update_interval(self.settings.update_interval_minutes)*60_000, None);
         } else {
             KillTimer(self.host, UPDATE_DELAY_TIMER);
             KillTimer(self.host, UPDATE_PERIOD_TIMER);
@@ -3476,6 +3476,12 @@ impl App {
         if c.parked() {
             return;
         }
+        // Chromium layout movement is not reliable evidence of a user dragging
+        // the host. Keep the host fixed and use its verified child-fit path.
+        if c.kind==Kind::ChatGpt {
+            if c.move_offset().is_some() {c.fit_child();}
+            return;
+        }
         let down = primary_mouse_down();
         if !down {
             return;
@@ -5267,6 +5273,17 @@ unsafe fn run_pending_modal(host: HWND) {
                                 }
                             });
                         }
+                        dialogs::SettingsAction::SetUpdateInterval(minutes) => {
+                            APP.with(|cell| {
+                                if let Ok(mut s) = cell.try_borrow_mut() {
+                                    if let Some(app) = s.as_mut() {
+                                        app.settings.update_interval_minutes=desktop::update_interval(minutes);
+                                        app.sync_update_timers(false);
+                                        app.save();
+                                    }
+                                }
+                            });
+                        }
                         dialogs::SettingsAction::GithubConnect => {
                             updater::github_connect_click(dlg);
                             APP.with(|cell| {
@@ -5326,6 +5343,7 @@ unsafe fn run_pending_modal(host: HWND) {
                             autostart: desktop::autostart(),
                             auto_attach: true,
                             auto_check_update: true,
+                            update_interval_minutes: 360,
                             workspace: workspace::WorkspaceSettings::default(),
                             current_version: updater::CURRENT_VERSION.to_owned(),
                             update: updater::UpdateView::Idle,

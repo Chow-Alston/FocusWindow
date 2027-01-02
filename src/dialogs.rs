@@ -23,6 +23,7 @@ pub struct SettingsSnap {
     pub autostart: bool,
     pub auto_attach: bool,
     pub auto_check_update: bool,
+    pub update_interval_minutes: u32,
     pub workspace: workspace::WorkspaceSettings,
     pub current_version: String,
     pub update: updater::UpdateView,
@@ -36,6 +37,7 @@ pub enum SettingsAction {
     ToggleAutostart,
     ToggleAutoAttach,
     ToggleAutoCheckUpdate,
+    SetUpdateInterval(u32),
     ToggleAppStartup(workspace::AppKind),
     ToggleSplit,
     CheckUpdate,
@@ -363,6 +365,7 @@ fn settings_hit(update: &updater::UpdateView, dx: f32, dy: f32) -> i32 {
         return 22;
     }
     if (342.0..=400.0).contains(&dy) && (24.0..=408.0).contains(&dx) {
+        if (24.0..=310.0).contains(&dx) && (369.0..=398.0).contains(&dy) {return 24;}
         return 23;
     }
     if (24.0..=408.0).contains(&dx) && (400.0..528.0).contains(&dy) {
@@ -526,7 +529,7 @@ unsafe fn paint_settings(w: HWND, dc: HDC, st: &mut SettingsState<'_>) {
             23,
             342.0,
             "自动检查更新",
-            "启动后静默检查并每 6 小时自动检测新版本",
+            "",
             st.snap.auto_check_update,
         ),
     ] {
@@ -534,7 +537,11 @@ unsafe fn paint_settings(w: HWND, dc: HDC, st: &mut SettingsState<'_>) {
             st.canvas.fill([18.0, y + 3.0, cw - 36.0, 52.0], 12.0, p.hover);
         }
         st.canvas.text(title, [24.0, y + 8.0, 326.0, 22.0], F_MENU, p.ink);
-        st.canvas.text(desc, [24.0, y + 30.0, 326.0, 18.0], F_SUB, p.minor);
+        if hit==23 {
+            st.canvas.fill([24.0,y+29.0,185.0,25.0],8.0,if st.hover==24 {p.hover}else{p.muted});
+            let label=format!("每 {}检查  ▾",desktop::update_interval_label(st.snap.update_interval_minutes));
+            st.canvas.text(&label,[32.0,y+29.0,169.0,25.0],F_SUB,p.ink);
+        } else {st.canvas.text(desc, [24.0, y + 30.0, 326.0, 18.0], F_SUB, p.minor);}
         draw_switch(&st.canvas, cw - 24.0 - 38.0, y + 17.0, on, p);
         st.canvas.fill([24.0, y + 57.0, cw - 48.0, 1.0], 0.0, p.divider);
     }
@@ -839,6 +846,24 @@ unsafe extern "system" fn settings_proc(w: HWND, m: u32, wp: usize, lp: isize) -
                 23 => {
                     st.snap = (st.on_action)(w, SettingsAction::ToggleAutoCheckUpdate);
                     InvalidateRect(w, null(), 0);
+                }
+                24 => {
+                    let menu=CreatePopupMenu();
+                    if !menu.is_null() {
+                        for (idx,n) in desktop::UPDATE_INTERVALS.iter().enumerate() {
+                            let label=wide(&desktop::update_interval_label(*n));
+                            let flags=MF_STRING | if *n==desktop::update_interval(st.snap.update_interval_minutes) {MF_CHECKED}else{MF_UNCHECKED};
+                            AppendMenuW(menu,flags,idx+1,label.as_ptr());
+                        }
+                        let mut pt=POINT::default();
+                        GetCursorPos(&mut pt);
+                        let picked=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_LEFTALIGN,pt.x,pt.y,0,w,null()) as usize;
+                        DestroyMenu(menu);
+                        if let Some(n)=picked.checked_sub(1).and_then(|i|desktop::UPDATE_INTERVALS.get(i)) {
+                            st.snap=(st.on_action)(w,SettingsAction::SetUpdateInterval(*n));
+                        }
+                    }
+                    InvalidateRect(w,null(),0);
                 }
                 50..=52 => {
                     let app = match settings_pointer_hit(w,st,lp) {
