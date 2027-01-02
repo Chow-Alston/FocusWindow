@@ -2854,7 +2854,22 @@ impl App {
                 PostMessageW(dlg, ui::DIALOG_REFRESH, 0, 0);
             }
         }
-        if !self.modal_open && !ready_ids.is_empty(){self.dock_ids(&ready_ids);self.focus_workspace_target();}
+        if !self.modal_open && !ready_ids.is_empty(){
+            // A deferred explicit workspace selection must enter the same
+            // native transition as an immediate selection. Do not first dock
+            // it as an inactive account (which parks the GPU surface offscreen).
+            let mut remaining=ready_ids;
+            if let Some(kind)=self.workspace_focus_target {
+                if let Some(pos)=remaining.iter().position(|id|self.index_of(*id).is_some_and(|i|self.clients[i].kind==kind)) {
+                    let id=remaining.remove(pos);
+                    if self.dock_by_id(id) && self.index_of(id).is_some_and(|i|self.clients[i].embedded.is_some()){
+                        self.workspace_focus_target=None;
+                    }
+                }
+            }
+            if !remaining.is_empty(){self.dock_ids(&remaining);}
+            self.focus_workspace_target();
+        }
         self.probe_accounts();
         self.apply_accounts();
         added
@@ -3174,6 +3189,8 @@ impl App {
         };
         if !self.gate_dock(idx){self.show_toast("窗口正在初始化，稳定后自动接入");return true;}
         self.attach_wait.remove(&Self::attach_key(&self.clients[idx]));
+        // Retain the prior active account until select() creates the split.
+        // A delayed manual attach must not be silently selected as a parked pane.
         if let Err(msg) = self.clients[idx].attach(host) {
             self.refresh_list();
             self.layout();
