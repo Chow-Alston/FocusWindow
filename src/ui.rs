@@ -2873,9 +2873,9 @@ impl Canvas {
                 }
             } else {
                 self.draw_app_emblem(cx, cy - 82.0, p);
-                self.text("添加第一个窗口", [side_dip + 24.0, cy - 40.0, (gw - 48.0).max(0.0), 30.0], F_HERO, p.ink);
+                self.text("添加窗口", [side_dip + 24.0, cy - 40.0, (gw - 48.0).max(0.0), 30.0], F_HERO, p.ink);
                 self.text(
-                    "选择微信或 QQ，把已登录的窗口放到这里。",
+                    "选择微信、QQ 或 ChatGPT，把已登录的窗口放到这里",
                     [side_dip + 24.0, cy - 6.0, (gw - 48.0).max(0.0), 26.0],
                     F_SUB_C,
                     p.minor,
