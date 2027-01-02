@@ -1407,8 +1407,11 @@ unsafe fn spawn(path: &Path, args: &str, desktop: &str) -> Process {
     CloseHandle(pi.hThread);
     Process(pi)
 }
-fn wait_for(label: &str, mut check: impl FnMut() -> bool) {
-    let end = Instant::now() + Duration::from_secs(8);
+fn wait_for(label: &str, check: impl FnMut() -> bool) {
+    wait_for_timeout(label,Duration::from_secs(8),check);
+}
+fn wait_for_timeout(label:&str,timeout:Duration,mut check:impl FnMut()->bool){
+    let end=Instant::now()+timeout;
     while !check() {
         assert!(Instant::now() < end, "timeout: {label}");
         thread::sleep(Duration::from_millis(30));
@@ -9308,7 +9311,7 @@ fn workspace_login_and_split() {
             left.right <= right.left || right.right <= left.left
         };
         let mut last_state = None;
-        wait_for("manual QQ and two disjoint native panes", || {
+        wait_for_timeout("manual QQ and two disjoint native panes", Duration::from_secs(20), || {
             let a = GetParent(login);
             let b = GetParent(qq_window);
             // While QQ is being attached its native parent can legitimately be

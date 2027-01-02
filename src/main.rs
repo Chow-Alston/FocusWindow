@@ -280,6 +280,7 @@ struct AttachWait {
     gate:workspace::AttachGate,
     kind:Kind,
     requested:bool,
+    select_after:bool,
     seen:Instant,
     ready:bool,
 }
@@ -2543,7 +2544,7 @@ impl App {
         let now=Instant::now();
         let key=Self::attach_key(c);
         let sample=c.attach_sample();
-        let entry=self.attach_wait.entry(key).or_insert_with(||AttachWait{gate:workspace::AttachGate::new(now),kind:c.kind,requested:false,seen:now,ready:false});
+        let entry=self.attach_wait.entry(key).or_insert_with(||AttachWait{gate:workspace::AttachGate::new(now),kind:c.kind,requested:false,select_after:false,seen:now,ready:false});
         entry.ready=entry.gate.observe(now,sample);
         entry.requested=!entry.ready;
         entry.ready
@@ -2758,7 +2759,7 @@ impl App {
             let mut approved=auto;
             if Self::delayed_kind(c.kind){
                 let sample=c.attach_sample();
-                let wait=self.attach_wait.entry(key).or_insert_with(||AttachWait{gate:workspace::AttachGate::new(observed),kind:c.kind,requested:false,seen:observed,ready:false});
+                let wait=self.attach_wait.entry(key).or_insert_with(||AttachWait{gate:workspace::AttachGate::new(observed),kind:c.kind,requested:false,select_after:false,seen:observed,ready:false});
                 wait.seen=observed;
                 wait.ready=wait.gate.observe(observed,sample);
                 if existing.is_none(){wait.requested|=auto;}
@@ -2859,7 +2860,13 @@ impl App {
             // native transition as an immediate selection. Do not first dock
             // it as an inactive account (which parks the GPU surface offscreen).
             let mut remaining=ready_ids;
-            if let Some(kind)=self.workspace_focus_target {
+            // Sidebar account clicks call dock_by_id directly, without setting
+            // workspace_focus_target. Retain that exact selection across scans.
+            let explicit=remaining.iter().position(|id|self.index_of(*id).is_some_and(|i|self.attach_wait.get(&Self::attach_key(&self.clients[i])).is_some_and(|v|v.select_after)));
+            if let Some(pos)=explicit {
+                let id=remaining.remove(pos);
+                self.dock_by_id(id);
+            } else if let Some(kind)=self.workspace_focus_target {
                 if let Some(pos)=remaining.iter().position(|id|self.index_of(*id).is_some_and(|i|self.clients[i].kind==kind)) {
                     let id=remaining.remove(pos);
                     if self.dock_by_id(id) && self.index_of(id).is_some_and(|i|self.clients[i].embedded.is_some()){
@@ -3187,7 +3194,13 @@ impl App {
         let Some(idx) = self.index_of(id) else {
             return false;
         };
-        if !self.gate_dock(idx){self.show_toast("窗口正在初始化，稳定后自动接入");return true;}
+        if !self.gate_dock(idx){
+            let key=Self::attach_key(&self.clients[idx]);
+            for wait in self.attach_wait.values_mut(){wait.select_after=false;}
+            if let Some(wait)=self.attach_wait.get_mut(&key){wait.select_after=true;}
+            self.show_toast("窗口正在初始化，稳定后自动接入");
+            return true;
+        }
         self.attach_wait.remove(&Self::attach_key(&self.clients[idx]));
         // Retain the prior active account until select() creates the split.
         // A delayed manual attach must not be silently selected as a parked pane.
@@ -3210,6 +3223,7 @@ impl App {
         let Some(idx) = self.index_of(id) else {
             return false;
         };
+        self.attach_wait.remove(&Self::attach_key(&self.clients[idx]));
         client::cancel_focus_unread();
         if self.clients[idx].hidden_by_close() {
             let ok = self.try_detach_closed_client(idx);
