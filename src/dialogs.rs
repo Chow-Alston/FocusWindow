@@ -42,6 +42,7 @@ pub enum SettingsAction {
     StartUpdate,
     CancelUpdate,
     OpenReleasePage,
+    GithubConnect,
     OpenManage,
     OpenShortcuts,
     RequestExit,
@@ -402,6 +403,7 @@ fn settings_hit(update: &updater::UpdateView, dx: f32, dy: f32) -> i32 {
         }
     }
     if (498.0..=530.0).contains(&dy) {
+        if (250.0..=408.0).contains(&dx) { return 32; }
         if (24.0..=112.0).contains(&dx) {
             return 30;
         }
@@ -670,11 +672,13 @@ unsafe fn paint_settings(w: HWND, dc: HDC, st: &mut SettingsState<'_>) {
         st.canvas.text(label, [x, 626.0, w_, 32.0], F_MENU, p.accent);
     }
 
+    if st.hover == 32 { st.canvas.fill([250.0,626.0,158.0,32.0],14.0,p.hover); }
+    st.canvas.text(updater::github_connect_button(), [254.0,626.0,154.0,32.0], F_SUB_C,p.accent);
     if let Some(msg) = &st.snap.status {
         st.canvas.text(msg, [24.0, 662.0, cw - 48.0, 20.0], F_SUB, p.danger);
     } else {
         st.canvas.text(
-            "配置保存于程序同目录 FocusWindow.json，不含聊天内容。",
+            &updater::github_connect_status(),
             [24.0, 662.0, cw - 48.0, 20.0],
             F_SUB,
             p.minor,
@@ -858,6 +862,10 @@ unsafe extern "system" fn settings_proc(w: HWND, m: u32, wp: usize, lp: isize) -
                     st.next = Some(SettingsAction::OpenShortcuts);
                     st.done = true;
                     PostMessageW(w, WM_NULL, 0, 0);
+                }
+                32 => {
+                    st.snap = (st.on_action)(w, SettingsAction::GithubConnect);
+                    InvalidateRect(w, null(), 0);
                 }
                 40 => {
                     st.snap = (st.on_action)(w, SettingsAction::CheckUpdate);
@@ -2167,4 +2175,5 @@ fn settings_workarea_and_scroll_keep_footer_accessible(){
     assert_eq!(settings_view_hit(&update,60.0,h-38.0,h,scroll),3);
     assert_eq!(settings_view_hit(&update,60.0,640.0-scroll,h,scroll),30);
     assert_eq!(settings_view_hit(&update,360.0,558.0-scroll,h,scroll),40);
+    assert_eq!(settings_view_hit(&update,330.0,640.0-scroll,h,scroll),32);
 }
