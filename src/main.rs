@@ -901,7 +901,7 @@ impl App {
         let vis=self.visible_indices();
         let mut rows=Vec::new();
         for app in workspace::SUPPORTED_APPS {
-            let peers:Vec<_>=vis.iter().enumerate().filter(|(_,i)|self.clients[**i].kind==app.client_kind()).collect();
+            let peers:Vec<_>=vis.iter().enumerate().filter(|(_,i)|self.clients[**i].kind==app.client_kind() && !self.clients[**i].auxiliary).collect();
             if peers.is_empty() {
                 rows.push((ui::Hit::App(app.index()),app.rail_key().to_owned(),app,true,workspace::account_priority(app,None)));
             } else {
@@ -913,6 +913,15 @@ impl App {
             }
         }
         rows.sort_by_key(|(_,key,app,primary,weight)|workspace::rail_priority(&self.settings.rail_order,key,*app,*primary,*weight));
+        // A picture viewer is an ephemeral WeChat window, not a second account.
+        // Insert it immediately before the first QQ row, independently of
+        // account rank and saved ordering. Preserve existing account order.
+        let at=workspace::media_rail_index(rows.iter().map(|r|r.2));
+        let media=vis.iter().enumerate().filter(|(_,i)|self.clients[**i].auxiliary).map(|(v,i)| {
+            let c=&self.clients[*i];
+            (ui::Hit::Account(v),Self::rail_client_key(c),workspace::AppKind::WeChat,false,c.weight())
+        }).collect::<Vec<_>>();
+        rows.splice(at..at,media);
         rows
     }
 
@@ -931,10 +940,12 @@ impl App {
         let mut rows=self.rail_entries();
         let Some(from)=rows.iter().position(|r|r.0==source) else{return false;};
         let Some(to)=rows.iter().position(|r|r.0==target) else{return false;};
+        if [source,target].into_iter().any(|hit|matches!(hit,ui::Hit::Account(v) if self.visible_indices().get(v).is_some_and(|&i|self.clients[i].auxiliary))){return false;}
         if !workspace::move_rail_row(&mut rows,from,to){return false;}
         let old=std::mem::take(&mut self.settings.rail_order);
         let mut order=Vec::<String>::new();
-        for (_,key,app,primary,_) in rows {
+        for (hit,key,app,primary,_) in rows {
+            if matches!(hit,ui::Hit::Account(v) if self.visible_indices().get(v).is_some_and(|&i|self.clients[i].auxiliary)){continue;}
             // The application slot follows its primary account even while the app is closed.
             if primary && key!=app.rail_key(){order.push(app.rail_key().to_owned());}
             if !order.contains(&key){order.push(key);}

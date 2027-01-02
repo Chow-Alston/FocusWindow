@@ -1401,7 +1401,7 @@ impl Client {
         crate::workspace::account_priority(crate::workspace::AppKind::from_client_kind(self.kind), self.qq_number())
     }
     pub fn name(&self) -> String {
-        if self.auxiliary {return "微信图片预览".to_owned();}
+        if self.auxiliary {return "微信图片浏览".to_owned();}
         if self.kind == Kind::Qq {
             return self.qq_number().unwrap_or("QQ").to_owned();
         }

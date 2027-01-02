@@ -670,6 +670,25 @@ pub fn rail_priority(saved:&[String],key:&str,platform:AppKind,primary:bool,weig
         .or_else(|| primary.then(|| saved.iter().position(|k| k==platform.rail_key())).flatten());
     (rank.unwrap_or(usize::MAX),weight)
 }
+/// Media windows use a fixed transient position before the QQ group.
+pub fn media_rail_index(platforms:impl Iterator<Item=AppKind>)->usize {
+    let mut after_wechat=0;
+    for (i,app) in platforms.enumerate() {
+        if app==AppKind::Qq {return i;}
+        if app==AppKind::WeChat {after_wechat=i+1;}
+    }
+    after_wechat
+}
+#[test]
+fn workspace_media_row_precedes_qq_without_reordering_accounts() {
+    let mut rows=vec![AppKind::WeChat,AppKind::WeChat,AppKind::Qq,AppKind::Qq,AppKind::ChatGpt];
+    let at=media_rail_index(rows.iter().copied());
+    assert_eq!(at,2);
+    rows.insert(at,AppKind::WeChat);
+    assert_eq!(rows,[AppKind::WeChat,AppKind::WeChat,AppKind::WeChat,AppKind::Qq,AppKind::Qq,AppKind::ChatGpt]);
+    assert_eq!(media_rail_index([AppKind::WeChat,AppKind::ChatGpt].into_iter()),1);
+    assert_eq!(media_rail_index([AppKind::ChatGpt,AppKind::WeChat,AppKind::Qq].into_iter()),2);
+}
 pub fn move_rail_row<T>(rows:&mut Vec<T>,from:usize,to:usize)->bool {
     if from==to || from>=rows.len() || to>=rows.len() {return false;}
     let item=rows.remove(from);rows.insert(to,item);true
