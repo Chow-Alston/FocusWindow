@@ -1466,6 +1466,8 @@ pub struct HostView {
     pub shown_pair: Option<[u64;2]>,
     pub rail_progress: f32,
     pub swap_progress: f32,
+    // Host pixel coordinates of the visible WeChat pane during single-pane entry.
+    pub wechat_slide_span: Option<(i32, i32)>,
     pub dark: bool,
     pub collapsed: bool,
     pub only_unread: bool,
@@ -1621,6 +1623,8 @@ impl TargetCache {
 pub(crate) struct SurfaceBg {
     pub frame_rgb: u32,
     pub transparent_from_x: Option<i32>,
+    pub transparent_to_x: Option<i32>,
+    pub exposed_rgb: u32,
 }
 
 pub(crate) fn compute_surface_bg(
@@ -1642,7 +1646,19 @@ pub(crate) fn compute_surface_bg(
     SurfaceBg {
         frame_rgb,
         transparent_from_x,
+        transparent_to_x: None,
+        exposed_rgb: frame_rgb,
     }
+}
+
+fn motion_surface_bg(mut bg: SurfaceBg, span: Option<(i32,i32)>, ground: u32) -> SurfaceBg {
+    if let (Some(side), Some((left,right))) = (bg.transparent_from_x, span) {
+        let left = left.max(side);
+        bg.transparent_from_x = Some(left);
+        bg.transparent_to_x = Some(right.max(left));
+        bg.exposed_rgb = ground;
+    }
+    bg
 }
 
 struct DCompSurface {
@@ -1802,55 +1818,27 @@ impl DCompSurface {
         width: f32,
         height: f32,
         split_x: Option<f32>,
+        end_x: Option<f32>,
         frame_rgb: u32,
+        exposed_rgb: u32,
     ) {
         // 使用 PRIMITIVE_BLEND_COPY 精确写入 alpha=1.0（侧栏/非玻璃）与 alpha=0.0（微信透明区），
         // 严格遵守 PushAxisAlignedClip，绝不调用会越界污染 DComp 共享图集的 Clear()。
         self.d2d_dc.SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_COPY);
-        match split_x {
-            Some(sx) if sx < width => {
-                let split = sx.clamp(0.0, width);
-                if split > 0.0 {
-                    self.cache.brush.SetColor(&color(frame_rgb));
-                    self.d2d_dc.FillRectangle(
-                        &D2D_RECT_F {
-                            left,
-                            top,
-                            right: left + split,
-                            bottom: top + height,
-                        },
-                        &self.cache.brush,
-                    );
-                }
-                self.cache.brush.SetColor(&D2D1_COLOR_F {
-                    r: 0.0,
-                    g: 0.0,
-                    b: 0.0,
-                    a: 0.0,
-                });
+        let split = split_x.unwrap_or(width).clamp(0.0, width);
+        let end = end_x.unwrap_or(width).clamp(split, width);
+        let mut fill = |a: f32, b: f32, color_value: D2D1_COLOR_F| {
+            if b > a {
+                self.cache.brush.SetColor(&color_value);
                 self.d2d_dc.FillRectangle(
-                    &D2D_RECT_F {
-                        left: left + split,
-                        top,
-                        right: left + width,
-                        bottom: top + height,
-                    },
+                    &D2D_RECT_F { left: left+a, top, right: left+b, bottom: top+height },
                     &self.cache.brush,
                 );
             }
-            _ => {
-                self.cache.brush.SetColor(&color(frame_rgb));
-                self.d2d_dc.FillRectangle(
-                    &D2D_RECT_F {
-                        left,
-                        top,
-                        right: left + width,
-                        bottom: top + height,
-                    },
-                    &self.cache.brush,
-                );
-            }
-        }
+        };
+        fill(0.0, split, color(frame_rgb));
+        fill(split, end, D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.0 });
+        fill(end, width, color(exposed_rgb));
         self.d2d_dc.SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_SOURCE_OVER);
     }
 
@@ -1889,7 +1877,9 @@ impl DCompSurface {
                 self.surf_w as f32,
                 self.surf_h as f32,
                 bg.transparent_from_x.map(|x| x as f32),
+                bg.transparent_to_x.map(|x| x as f32),
                 bg.frame_rgb,
+                bg.exposed_rgb,
             );
             self.d2d_dc.PopAxisAlignedClip();
             let end_res = self.d2d_dc.EndDraw(None, None);
@@ -1961,7 +1951,9 @@ impl DCompSurface {
             update_w as f32 * scale,
             update_h as f32 * scale,
             split_dip,
+            bg.transparent_to_x.map(|x| x as f32 * scale),
             bg.frame_rgb,
+            bg.exposed_rgb,
         );
         // 透明微信态整窗重绘时把后续侧栏绘制额外裁剪在侧栏宽度内，确保右侧嵌入区 100% 保持 alpha=0。
         let extra_clip = if let Some(sx) = bg.transparent_from_x {
@@ -2777,13 +2769,13 @@ impl Canvas {
         let dpi_f = dpi_u as f32;
         self.current_dpi.set(dpi_u);
         let p = palette(v.dark);
-        let want_bg = compute_surface_bg(
+        let want_bg = motion_surface_bg(compute_surface_bg(
             p.frame,
             self.glass_host,
             l.show_vacant,
             v.active_item.as_ref(),
             l.side_px,
-        );
+        ), v.wechat_slide_span, p.ground);
         let (dxgi_surf, target_bmp, extra_clip) = {
             let Some(d) = &mut self.dcomp else {
                 return Err(windows::core::Error::from_hresult(windows::core::HRESULT(
@@ -2797,7 +2789,7 @@ impl Canvas {
             if l.show_vacant {
                 d.dirty_outer = true;
             }
-            let update_w = if side_only {
+            let update_w = if side_only && v.wechat_slide_span.is_none() {
                 r.right.min(l.side_px).max(1)
             } else {
                 r.right
@@ -5564,12 +5556,24 @@ fn glass_surface_bg_and_dcomp_transparency_transitions() {
     let wx_free = mk_item(Kind::WeChat, false);
     let qq_emb = mk_item(Kind::Qq, true);
 
+    // A moving WeChat pane reveals only the portion actually covered by the native window.
+    let base = compute_surface_bg(0xE2EBFA, true, false, Some(&wx_emb), 216);
+    let initial = motion_surface_bg(base, Some((216,216)), 0xF0F4FB);
+    assert_eq!(initial.transparent_from_x, Some(216));
+    assert_eq!(initial.transparent_to_x, Some(216));
+    let moving = motion_surface_bg(base, Some((216,480)), 0xF0F4FB);
+    assert_eq!(moving.transparent_to_x, Some(480));
+    assert_eq!(moving.exposed_rgb, 0xF0F4FB);
+    assert_eq!(motion_surface_bg(base, None, 0xF0F4FB), base);
+
     // 1) 状态矩阵：仅玻璃宿主 + 非空态 + 已接入微信才打透明孔
     assert_eq!(
         compute_surface_bg(0xE2EBFA, true, false, Some(&wx_emb), 216),
         SurfaceBg {
             frame_rgb: 0xE2EBFA,
             transparent_from_x: Some(216),
+            transparent_to_x: None,
+            exposed_rgb: 0xE2EBFA,
         }
     );
     assert_eq!(
@@ -5577,6 +5581,8 @@ fn glass_surface_bg_and_dcomp_transparency_transitions() {
         SurfaceBg {
             frame_rgb: 0xE2EBFA,
             transparent_from_x: Some(88),
+            transparent_to_x: None,
+            exposed_rgb: 0xE2EBFA,
         }
     );
     assert_eq!(
