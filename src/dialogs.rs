@@ -24,6 +24,8 @@ pub struct SettingsSnap {
     pub auto_attach: bool,
     pub auto_check_update: bool,
     pub update_interval_minutes: u32,
+    pub update_on_start: bool,
+    pub update_all_apps: bool,
     pub workspace: workspace::WorkspaceSettings,
     pub current_version: String,
     pub update: updater::UpdateView,
@@ -37,7 +39,8 @@ pub enum SettingsAction {
     ToggleAutostart,
     ToggleAutoAttach,
     ToggleAutoCheckUpdate,
-    SetUpdateInterval(u32),
+    SetUpdatePreferences(u32,bool,bool),
+    CheckAllUpdates,
     ToggleAppStartup(workspace::AppKind),
     ToggleSplit,
     CheckUpdate,
@@ -539,7 +542,7 @@ unsafe fn paint_settings(w: HWND, dc: HDC, st: &mut SettingsState<'_>) {
         st.canvas.text(title, [24.0, y + 8.0, 326.0, 22.0], F_MENU, p.ink);
         if hit==23 {
             st.canvas.fill([24.0,y+29.0,185.0,25.0],8.0,if st.hover==24 {p.hover}else{p.muted});
-            let label=format!("每 {}检查  ▾",desktop::update_interval_label(st.snap.update_interval_minutes));
+            let label=format!("更新频率与范围设置  ▾");
             st.canvas.text(&label,[32.0,y+29.0,169.0,25.0],F_SUB,p.ink);
         } else {st.canvas.text(desc, [24.0, y + 30.0, 326.0, 18.0], F_SUB, p.minor);}
         draw_switch(&st.canvas, cw - 24.0 - 38.0, y + 17.0, on, p);
@@ -716,6 +719,103 @@ unsafe fn paint_settings(w: HWND, dc: HDC, st: &mut SettingsState<'_>) {
     st.canvas.finish(w);
 }
 
+// Separate native modal keeps the editable combo boxes accessible by keyboard
+// and avoids clipping them inside the scrollable custom settings canvas.
+struct UpdatePreferencesDialog {
+    boxes:[HWND;3],
+    startup:HWND,
+    all:HWND,
+    result:Option<SettingsAction>,
+    done:bool,
+}
+unsafe extern "system" fn update_preferences_proc(w:HWND,msg:u32,wp:usize,lp:isize)->isize {
+    let p=GetWindowLongPtrW(w,GWLP_USERDATA) as *mut UpdatePreferencesDialog;
+    if !p.is_null() {
+        let s=&mut *p;
+        match msg {
+            WM_CLOSE=>{s.done=true;return 0;}
+            WM_COMMAND=>{
+                match wp&0xffff {
+                    1=>{
+                        let mut nums=[0u32;3];
+                        for (i,h) in s.boxes.iter().enumerate() {
+                            let mut buf=[0u16;16];
+                            let len=GetWindowTextW(*h,buf.as_mut_ptr(),buf.len() as i32);
+                            let Some(n)=String::from_utf16_lossy(&buf[..len.max(0) as usize]).trim().parse::<u32>().ok() else {
+                                MessageBoxW(w,w!("请输入有效的整数。"),w!("更新设置"),MB_OK|MB_ICONWARNING);return 0;
+                            };
+                            nums[i]=n;
+                        }
+                        let Some(minutes)=desktop::update_interval_parts(nums[0],nums[1],nums[2]) else {
+                            MessageBoxW(w,w!("天 0–7，小时 0–24，分钟 0–59；不能全部为 0。"),w!("更新设置"),MB_OK|MB_ICONWARNING);return 0;
+                        };
+                        let checked=|h|SendMessageW(h,BM_GETCHECK,0,0)==1;
+                        s.result=Some(SettingsAction::SetUpdatePreferences(minutes,checked(s.startup),checked(s.all)));
+                        s.done=true;return 0;
+                    }
+                    2=>{s.done=true;return 0;}
+                    3=>{s.result=Some(SettingsAction::CheckUpdate);s.done=true;return 0;}
+                    4=>{s.result=Some(SettingsAction::CheckAllUpdates);s.done=true;return 0;}
+                    _=>{}
+                }
+            }
+            _=>{}
+        }
+    }
+    DefWindowProcW(w,msg,wp,lp)
+}
+unsafe fn update_preferences_dialog(owner:HWND,snap:&SettingsSnap)->Option<SettingsAction> {
+    let instance=GetModuleHandleW(null());
+    let class=w!("FocusWindow.UpdatePreferences");
+    let wc=WNDCLASSW{hInstance:instance,lpfnWndProc:Some(update_preferences_proc),lpszClassName:class,hCursor:LoadCursorW(null_mut(),IDC_ARROW),hbrBackground:(COLOR_WINDOW+1) as _,..Default::default()};
+    RegisterClassW(&wc);
+    let dpi=GetDpiForWindow(owner).max(96) as i32;
+    let sc=|n|scale(n,dpi);
+    let mut r=RECT::default();GetWindowRect(owner,&mut r);
+    let (dw,dh)=(sc(420),sc(350));
+    let w=CreateWindowExW(WS_EX_DLGMODALFRAME,class,w!("自动更新检查设置"),WS_POPUP|WS_CAPTION|WS_SYSMENU,
+        (r.left+r.right-dw)/2,(r.top+r.bottom-dh)/2,dw,dh,owner,null_mut(),instance,null());
+    if w.is_null(){return None;}
+    let control=|class:*const u16,label:&str,style:u32,x:i32,y:i32,width:i32,height:i32,id:usize|{
+        let h=CreateWindowExW(0,class,wide(label).as_ptr(),WS_CHILD|WS_VISIBLE|style,sc(x),sc(y),sc(width),sc(height),w,id as _,instance,null());
+        SendMessageW(h,WM_SETFONT,GetStockObject(DEFAULT_GUI_FONT as i32) as usize,1);h
+    };
+    control(w!("STATIC"),"每隔以下时间检查一次（至少 1 分钟）",0,18,16,365,24,0);
+    let total=desktop::update_interval(snap.update_interval_minutes);
+    let d=(total/1440).min(7);let h=(total-d*1440)/60;let m=total%60;
+    let mut boxes=[null_mut();3];
+    for (i,(label,max,value)) in [("天",7,d),("小时",24,h),("分钟",59,m)].into_iter().enumerate(){
+        let x=18+i as i32*124;
+        control(w!("STATIC"),label,0,x,43,105,20,0);
+        let box_=control(w!("COMBOBOX"),"",WS_TABSTOP|CBS_DROPDOWN as u32|WS_VSCROLL,x,65,110,180,20+i);
+        for v in 0..=max {SendMessageW(box_,CB_ADDSTRING,0,wide(&v.to_string()).as_ptr() as isize);}
+        SetWindowTextW(box_,wide(&value.to_string()).as_ptr());
+        boxes[i]=box_;
+    }
+    let startup=control(w!("BUTTON"),"启动时检查更新",WS_TABSTOP|BS_AUTOCHECKBOX as u32,18,106,360,24,30);
+    SendMessageW(startup,BM_SETCHECK,snap.update_on_start as usize,0);
+    control(w!("STATIC"),"自动检查范围（单选）",0,18,139,360,22,0);
+    let own=control(w!("BUTTON"),"仅检查本应用",WS_TABSTOP|WS_GROUP|BS_AUTORADIOBUTTON as u32,18,162,360,24,31);
+    let all=control(w!("BUTTON"),"检查全部 HYEA 应用",BS_AUTORADIOBUTTON as u32,18,188,360,24,32);
+    SendMessageW(own,BM_SETCHECK,(!snap.update_all_apps) as usize,0);
+    SendMessageW(all,BM_SETCHECK,snap.update_all_apps as usize,0);
+    control(w!("BUTTON"),"手动检查本应用",WS_TABSTOP|WS_GROUP|BS_PUSHBUTTON as u32,18,224,174,29,3);
+    control(w!("BUTTON"),"手动检查全部应用",WS_TABSTOP|BS_PUSHBUTTON as u32,202,224,174,29,4);
+    control(w!("BUTTON"),"保存",WS_TABSTOP|BS_DEFPUSHBUTTON as u32,202,266,83,29,1);
+    control(w!("BUTTON"),"取消",WS_TABSTOP|BS_PUSHBUTTON as u32,293,266,83,29,2);
+    let mut state=UpdatePreferencesDialog{boxes,startup,all,result:None,done:false};
+    SetWindowLongPtrW(w,GWLP_USERDATA,(&mut state as *mut UpdatePreferencesDialog) as isize);
+    EnableWindow(owner,0);ShowWindow(w,SW_SHOW);SetFocus(boxes[0]);
+    let mut msg=MSG::default();
+    while !state.done && IsWindow(w)!=0 {
+        let n=GetMessageW(&mut msg,w,0,0);
+        if n<=0 {if n==0{PostQuitMessage(msg.wParam as i32);}break;}
+        if IsDialogMessageW(w,&msg)==0 {TranslateMessage(&msg);DispatchMessageW(&msg);}
+    }
+    SetWindowLongPtrW(w,GWLP_USERDATA,0);DestroyWindow(w);EnableWindow(owner,1);SetForegroundWindow(owner);
+    state.result
+}
+
 unsafe extern "system" fn settings_proc(w: HWND, m: u32, wp: usize, lp: isize) -> isize {
     let ptr = GetWindowLongPtrW(w, GWLP_USERDATA) as *mut SettingsState<'static>;
     if ptr.is_null() {
@@ -848,20 +948,9 @@ unsafe extern "system" fn settings_proc(w: HWND, m: u32, wp: usize, lp: isize) -
                     InvalidateRect(w, null(), 0);
                 }
                 24 => {
-                    let menu=CreatePopupMenu();
-                    if !menu.is_null() {
-                        for (idx,n) in desktop::UPDATE_INTERVALS.iter().enumerate() {
-                            let label=wide(&desktop::update_interval_label(*n));
-                            let flags=MF_STRING | if *n==desktop::update_interval(st.snap.update_interval_minutes) {MF_CHECKED}else{MF_UNCHECKED};
-                            AppendMenuW(menu,flags,idx+1,label.as_ptr());
-                        }
-                        let mut pt=POINT::default();
-                        GetCursorPos(&mut pt);
-                        let picked=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_LEFTALIGN,pt.x,pt.y,0,w,null()) as usize;
-                        DestroyMenu(menu);
-                        if let Some(n)=picked.checked_sub(1).and_then(|i|desktop::UPDATE_INTERVALS.get(i)) {
-                            st.snap=(st.on_action)(w,SettingsAction::SetUpdateInterval(*n));
-                        }
+                    let snapshot=st.snap.clone();
+                    if let Some(action)=update_preferences_dialog(w,&snapshot) {
+                        st.snap=(st.on_action)(w,action);
                     }
                     InvalidateRect(w,null(),0);
                 }

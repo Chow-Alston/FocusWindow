@@ -196,23 +196,33 @@ pub struct Settings {
     #[serde(default = "default_true")]
     pub auto_check_update: bool,
     pub update_interval_minutes: u32,
+    pub update_on_start: Option<bool>,
+    pub update_all_apps: bool,
 }
 
-pub const UPDATE_INTERVALS: [u32;8] = [15,30,60,120,360,720,1440,10080];
 pub fn update_interval(minutes:u32)->u32 {
-    if UPDATE_INTERVALS.contains(&minutes) {minutes}else{360}
+    if (1..=11579).contains(&minutes) {minutes}else{360}
 }
 pub fn update_interval_label(minutes:u32)->String {
-    match update_interval(minutes) {
-        15=>"15 分钟".into(),30=>"30 分钟".into(),1440=>"1 天".into(),10080=>"7 天".into(),h=>format!("{} 小时",h/60)
-    }
+    let n=update_interval(minutes);
+    format!("{} 天 {} 小时 {} 分钟",n/1440,n%1440/60,n%60)
+}
+pub fn update_interval_parts(d:u32,h:u32,m:u32)->Option<u32> {
+    if d>7 || h>24 || m>59 {return None;}
+    let n=d*1440+h*60+m;
+    (n>0).then_some(n)
 }
 #[test]
 fn update_interval_migration_and_validation() {
     let old: Settings=serde_json::from_str("{}").unwrap();
     assert_eq!(old.update_interval_minutes,360);
+    assert_eq!(old.update_on_start,None);
+    assert!(!old.update_all_apps);
     assert_eq!(update_interval(0),360);
-    for n in UPDATE_INTERVALS {assert_eq!(update_interval(n),n);}
+    assert_eq!(update_interval_parts(7,24,59),Some(11579));
+    assert_eq!(update_interval_parts(0,0,0),None);
+    assert_eq!(update_interval_parts(0,25,1),None);
+    assert_eq!(update_interval_parts(1,3,17),Some(1637));
 }
 
 impl Default for Settings {
@@ -230,6 +240,8 @@ impl Default for Settings {
             auto_attach_authorized: None,
             auto_check_update: true,
             update_interval_minutes: 360,
+            update_on_start: None,
+            update_all_apps: false,
         }
     }
 }

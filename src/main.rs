@@ -554,6 +554,8 @@ impl App {
             auto_attach: self.settings.auto_attach_enabled(),
             auto_check_update: self.settings.auto_check_update,
             update_interval_minutes: self.settings.update_interval_minutes,
+            update_on_start: self.settings.update_on_start.unwrap_or(self.settings.auto_check_update),
+            update_all_apps: self.settings.update_all_apps,
             workspace: self.settings.workspace.clone(),
             current_version: updater::CURRENT_VERSION.to_owned(),
             update: self.update_view(),
@@ -562,15 +564,19 @@ impl App {
     }
 
     unsafe fn sync_update_timers(&self, initial: bool) {
+        if initial && self.settings.update_on_start.unwrap_or(self.settings.auto_check_update) {
+            SetTimer(self.host, UPDATE_DELAY_TIMER, UPDATE_DELAY_MS, None);
+        }
         if self.settings.auto_check_update {
-            if initial {
-                SetTimer(self.host, UPDATE_DELAY_TIMER, UPDATE_DELAY_MS, None);
-            }
             SetTimer(self.host, UPDATE_PERIOD_TIMER, desktop::update_interval(self.settings.update_interval_minutes)*60_000, None);
         } else {
-            KillTimer(self.host, UPDATE_DELAY_TIMER);
             KillTimer(self.host, UPDATE_PERIOD_TIMER);
         }
+    }
+
+    unsafe fn check_update_scope(&mut self,manual:bool,all:bool) {
+        self.start_update_check(manual);
+        if all {updater::spawn_peer_check(self.host,self.update_tx.clone(),manual);}
     }
 
     unsafe fn start_update_check(&mut self, manual: bool) {
@@ -712,6 +718,9 @@ impl App {
                         }
                     }
                 },
+                updater::WorkerEvent::PeerCheckDone {manual,summary} => {
+                    if manual {self.show_toast(&summary);}
+                }
                 updater::WorkerEvent::DownloadProgress { downloaded, total } => {
                     if let UpdateState::Downloading {
                         downloaded: d,
@@ -4704,13 +4713,13 @@ impl App {
             }
             WM_TIMER if wp == UPDATE_DELAY_TIMER => {
                 KillTimer(w, UPDATE_DELAY_TIMER);
-                if self.settings.auto_check_update {
-                    self.start_update_check(false);
+                if self.settings.update_on_start.unwrap_or(self.settings.auto_check_update) {
+                    self.check_update_scope(false,self.settings.update_all_apps);
                 }
             }
             WM_TIMER if wp == UPDATE_PERIOD_TIMER => {
                 if self.settings.auto_check_update {
-                    self.start_update_check(false);
+                    self.check_update_scope(false,self.settings.update_all_apps);
                 }
             }
             updater::UPDATE_EVENT => self.handle_update_events(),
@@ -5273,14 +5282,24 @@ unsafe fn run_pending_modal(host: HWND) {
                                 }
                             });
                         }
-                        dialogs::SettingsAction::SetUpdateInterval(minutes) => {
+                        dialogs::SettingsAction::SetUpdatePreferences(minutes,startup,all) => {
                             APP.with(|cell| {
                                 if let Ok(mut s) = cell.try_borrow_mut() {
                                     if let Some(app) = s.as_mut() {
                                         app.settings.update_interval_minutes=desktop::update_interval(minutes);
+                                        app.settings.update_on_start=Some(startup);
+                                        app.settings.update_all_apps=all;
+                                        if !startup {KillTimer(app.host,UPDATE_DELAY_TIMER);}
                                         app.sync_update_timers(false);
                                         app.save();
                                     }
+                                }
+                            });
+                        }
+                        dialogs::SettingsAction::CheckAllUpdates => {
+                            APP.with(|cell| {
+                                if let Ok(mut s)=cell.try_borrow_mut() {
+                                    if let Some(app)=s.as_mut(){app.check_update_scope(true,true);}
                                 }
                             });
                         }
@@ -5344,6 +5363,8 @@ unsafe fn run_pending_modal(host: HWND) {
                             auto_attach: true,
                             auto_check_update: true,
                             update_interval_minutes: 360,
+                            update_on_start: true,
+                            update_all_apps: false,
                             workspace: workspace::WorkspaceSettings::default(),
                             current_version: updater::CURRENT_VERSION.to_owned(),
                             update: updater::UpdateView::Idle,

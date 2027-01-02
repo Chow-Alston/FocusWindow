@@ -229,6 +229,7 @@ pub enum WorkerEvent {
         manual: bool,
         result: Result<CheckOutcome, UpdateError>,
     },
+    PeerCheckDone { manual:bool, summary:String },
     DownloadProgress {
         downloaded: u64,
         total: u64,
@@ -1623,6 +1624,41 @@ pub fn spawn_check(
         unsafe {
             PostMessageW(host_raw as HWND, UPDATE_EVENT, 0, 0);
         }
+    });
+}
+
+// Peers are queried only for published releases. Never install a peer or
+// treat an Actions artifact as a release. Unknown installed versions stay unknown.
+static PEER_BUSY:AtomicBool=AtomicBool::new(false);
+static PEER_CACHE:Mutex<Option<HashMap<&'static str,(Option<String>,String)>>> = Mutex::new(None);
+fn peer_release(repo:&'static str)->String {
+    if GITHUB.lock().is_ok_and(|s|s.blocked_until>epoch_now()){return "限流".into();}
+    let cached=PEER_CACHE.lock().ok().and_then(|s|s.as_ref()?.get(repo).cloned());
+    let mut headers=String::from("Accept: application/vnd.github+json\r\n");
+    if let Some((_,token))=github_credential(){headers.push_str(&format!("Authorization: Bearer {token}\r\n"));}
+    if let Some((Some(etag),_))=&cached {headers.push_str(&format!("If-None-Match: {etag}\r\n"));}
+    let url=format!("https://api.github.com/repos/Chow-Alston/{repo}/releases?per_page=10");
+    unsafe{
+        let Ok((_s,_c,r,status))=open_winhttp_request(&url,&headers,15_000,false) else{return "网络失败".into();};
+        gh_record_response(r.0,status);
+        if status==304 {return cached.map(|(_,v)|v).unwrap_or_else(||"未变化".into());}
+        if status!=200 {return format!("HTTP {status}");}
+        let Ok(data)=read_winhttp_body(r.0) else{return "读取失败".into();};
+        let Ok(v)=serde_json::from_slice::<serde_json::Value>(&data) else{return "格式错误".into();};
+        let tag=v.as_array().and_then(|a|a.iter().find(|v|v["draft"].as_bool()==Some(false))).and_then(|v|v["tag_name"].as_str()).unwrap_or("暂无发行版").to_owned();
+        let etag=query_header_string(r.0,WINHTTP_QUERY_ETAG);
+        if let Ok(mut cache)=PEER_CACHE.lock(){cache.get_or_insert_with(HashMap::new).insert(repo,(etag,tag.clone()));}
+        tag
+    }
+}
+pub fn spawn_peer_check(host:HWND,tx:Sender<WorkerEvent>,manual:bool){
+    if PEER_BUSY.swap(true,Ordering::AcqRel){return;}
+    let host=host as usize;
+    std::thread::spawn(move||{
+        let summary=format!("发布版本：smooth {} · LiveContainer {}",peer_release("smooth"),peer_release("LiveContainer"));
+        PEER_BUSY.store(false,Ordering::Release);
+        let _=tx.send(WorkerEvent::PeerCheckDone{manual,summary});
+        unsafe{PostMessageW(host as HWND,UPDATE_EVENT,0,0);}
     });
 }
 
