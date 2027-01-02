@@ -27,6 +27,8 @@ pub fn diagnostic(message:&str){
 
 fn resource(name:&str)->Option<(bool,String)> {
     let (prefix,hash)=name.split_once('_')?;
+    // QQ also stores the same resources with explicit image suffixes.
+    let hash=hash.rsplit_once('.').filter(|(_,ext)|matches!(ext.to_ascii_lowercase().as_str(),"jpg"|"jpeg"|"png"|"webp"|"bmp")).map_or(hash,|(stem,_)|stem);
     if !matches!(prefix,"b"|"s") || hash.len()!=32 || !hash.bytes().all(|b|b.is_ascii_hexdigit()) {return None;}
     Some((prefix=="b",hash.to_ascii_lowercase()))
 }
@@ -225,7 +227,7 @@ fn choose<'a>(reference:&Feature,entries:&'a BTreeMap<PathBuf,Entry>)->Option<(&
         let best=g.iter().map(|(_,_,d)|*d).fold(1.0,f32::min);
         // Include small-only resources in ambiguity scoring, even when they cannot upgrade.
         let big=g.iter().filter(|(_,e,d)|e.big&&e.side>=128&&*d<=LIMIT)
-            .min_by(|a,b|a.2.total_cmp(&b.2).then_with(||b.1.side.cmp(&a.1.side)));
+            .min_by(|a,b|b.1.side.cmp(&a.1.side).then_with(||a.2.total_cmp(&b.2)));
         let selected=big.and_then(|(p,e,d)|{
             if g.iter().any(|(_,other,_)| other.big&&other.feature.as_ref().zip(e.feature.as_ref()).is_some_and(|(a,b)|distance(a,b)>LIMIT)){
                 None
@@ -415,6 +417,9 @@ mod tests{
         assert!(!image_header(b"SQLite format 3"));assert!(!image_header(b""));
         assert_eq!(resource("b_0123456789abcdef0123456789abcdef"),Some((true,"0123456789abcdef0123456789abcdef".into())));
         assert!(resource("s_0123456789abcdef0123456789abcdef").is_some());
+        assert_eq!(resource("b_0123456789abcdef0123456789abcdef.jpg"),resource("b_0123456789abcdef0123456789abcdef"));
+        assert_eq!(resource("b_0123456789abcdef0123456789abcdef.PNG"),resource("b_0123456789abcdef0123456789abcdef"));
+        assert!(resource("b_0123456789abcdef0123456789abcdef.db").is_none());
         assert!(resource("b_../../secret").is_none());
     }
     #[test]fn qq_cache_match_circle_and_reject_ambiguity(){
@@ -425,6 +430,8 @@ mod tests{
         entries.insert("large-copy".into(),entry("a",true,640,0));
         entries.insert("different-account".into(),entry("b",true,640,1));
         assert_eq!(choose(&f,&entries).unwrap().1.hash,"a");
+        entries.insert("larger-copy.jpg".into(),entry("a",true,1024,0));
+        assert_eq!(choose(&f,&entries).unwrap().1.side,1024);
         entries.insert("ambiguous".into(),entry("c",true,640,0));
         assert!(choose(&f,&entries).is_none());
         entries.remove(Path::new("ambiguous"));
