@@ -1477,33 +1477,10 @@ impl Client {
     pub unsafe fn rebind_chatgpt_child(&mut self)->bool {
         if self.kind!=Kind::ChatGpt || self.valid(){return false;}
         let Some(e)=self.embedded.as_ref() else{return false};
-        if IsWindow(self.hwnd)!=0 {
-            // The native app may restore its top-level style/owner during navigation.
-            // GetParent alone also returns the owner of a popup, which is NOT embedding.
-            let w=self.hwnd;
-            let mut pid=0;
-            GetWindowThreadProcessId(w,&mut pid);
-            if pid!=self.pid || identity(Kind::ChatGpt,w,pid).is_none_or(|(_,ts)|ts!=self.start_time)
-                || IsHungAppWindow(w)!=0 || IsWindow(e.pane)==0 {return false;}
-            let style=GetWindowLongW(w,GWL_STYLE) as u32;
-            let child=(style & !(WS_POPUP|WS_CAPTION|WS_THICKFRAME|WS_SYSMENU|WS_MINIMIZEBOX|WS_BORDER|WS_DLGFRAME|WS_MINIMIZE|WS_MAXIMIZE))
-                | WS_CHILD | WS_MAXIMIZEBOX;
-            let ex=GetWindowLongW(w,GWL_EXSTYLE) as u32;
-            let old_parent=GetParent(w);
-            if !set_style(w,GWL_STYLE,child) || !set_style(w,GWL_EXSTYLE,ex & !(WS_EX_APPWINDOW|WS_EX_WINDOWEDGE|WS_EX_CLIENTEDGE|WS_EX_DLGMODALFRAME|WS_EX_STATICEDGE)) {
-                set_style(w,GWL_STYLE,style);set_style(w,GWL_EXSTYLE,ex);return false;
-            }
-            SetParent(w,e.pane);
-            if GetAncestor(w,GA_PARENT)!=e.pane || GetWindowLongW(w,GWL_STYLE) as u32 & WS_CHILD==0 {
-                SetParent(w,old_parent);set_style(w,GWL_STYLE,style);set_style(w,GWL_EXSTYLE,ex);return false;
-            }
-            SetWindowPos(w,null_mut(),0,0,0,0,SWP_FRAMECHANGED|SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE|SWP_ASYNCWINDOWPOS);
-            e.chatgpt_fit_request.set(None);
-            e.post_attach_sync.set(PostAttachSync::None);
-            e.last_screen_pos.set(None);
-            self.request_chatgpt_reveal();
-            return true;
-        }
+        // A native popup that escaped the container may be rebuilding its
+        // framework. Let discovery release stale bookkeeping and re-enter
+        // through the readiness gate; do not immediately force SetParent.
+        if IsWindow(self.hwnd)!=0 {return false;}
         let child=pane_client_child(e.pane);
         if child.is_null() || child==self.hwnd{return false;}
         let mut pid=0;
@@ -1551,6 +1528,31 @@ impl Client {
         if e.motion_clipped.get() { return false; }
         GetWindowLongW(self.hwnd, GWL_STYLE) as u32 & WS_MAXIMIZEBOX == 0
     }
+    /// Read-only readiness evidence: never activate, resize, restyle or parent a
+    /// new window just to see if it has finished starting.
+    pub unsafe fn attach_sample(&self)->Option<crate::workspace::AttachSample>{
+        let w=self.hwnd;
+        if !self.valid() || IsHungAppWindow(w)!=0 || (IsWindowVisible(w)==0 && IsIconic(w)==0){return None;}
+        if identity(self.kind,w,self.pid).is_none_or(|(key,ts)|key!=self.key || ts!=self.start_time){return None;}
+        let mut reply=0usize;
+        if SendMessageTimeoutW(w,WM_NULL,0,0,SMTO_ABORTIFHUNG|SMTO_BLOCK,25,&mut reply)==0{return None;}
+        let mut r=RECT::default();
+        if IsIconic(w)!=0 {
+            let mut p=WINDOWPLACEMENT{length:size_of::<WINDOWPLACEMENT>() as _,..Default::default()};
+            if GetWindowPlacement(w,&mut p)==0{return None;}
+            r=p.rcNormalPosition;
+        }else if GetClientRect(w,&mut r)==0{return None;}
+        let (width,height)=(r.right-r.left,r.bottom-r.top);
+        if width<=0 || height<=0 || raw_title(w).trim().is_empty(){return None;}
+        let renderer=FindWindowExW(w,null_mut(),w!("Chrome_RenderWidgetHostHWND"),null());
+        let strong=!renderer.is_null() && (self.kind!=Kind::Qq || self.title_count().is_some());
+        // For QQ's ordinary main window, absence of renderer is not evidence
+        // of readiness. Login/minimized windows and ChatGPT's alternate native
+        // frameworks may not expose this Chromium HWND; use the longer fallback.
+        if self.kind==Kind::Qq && !strong && !self.is_login() && IsIconic(w)==0{return None;}
+        Some(crate::workspace::AttachSample{renderer:renderer as usize,width,height,strong})
+    }
+
     pub unsafe fn attach(&mut self, host: HWND) -> Result<(), &'static str> {
         let w = self.hwnd;
         if self.embedded.is_some() {

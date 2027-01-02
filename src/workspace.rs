@@ -277,6 +277,58 @@ fn workspace_qq_chatgpt_priority_follows_side_and_entry() {
     }
 }
 
+// A visible, responsive native shell is not necessarily a loaded application.
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub struct AttachSample {
+    pub renderer:usize,
+    pub width:i32,
+    pub height:i32,
+    pub strong:bool,
+}
+pub struct AttachGate {
+    first:std::time::Instant,
+    stable:Option<(AttachSample,std::time::Instant)>,
+    last:std::time::Instant,
+}
+impl AttachGate {
+    pub fn new(now:std::time::Instant)->Self {Self{first:now,stable:None,last:now}}
+    pub fn observe(&mut self,now:std::time::Instant,sample:Option<AttachSample>)->bool {
+        use std::time::Duration;
+        if now.saturating_duration_since(self.last)>Duration::from_secs(5){self.first=now;self.stable=None;}
+        self.last=now;
+        let Some(sample)=sample else{self.stable=None;return false;};
+        let since=match self.stable {
+            Some((old,since)) if old==sample=>since,
+            _=>{self.stable=Some((sample,now));now}
+        };
+        let minimum=if sample.strong{5}else{10};
+        now.saturating_duration_since(self.first)>=Duration::from_secs(minimum)
+            && now.saturating_duration_since(since)>=Duration::from_secs(2)
+    }
+}
+#[test]
+fn workspace_attach_waits_for_stable_native_renderer() {
+    use std::time::{Duration,Instant};
+    let start=Instant::now();
+    let at=|s|start+Duration::from_secs(s);
+    let strong=AttachSample{renderer:7,width:800,height:600,strong:true};
+    let mut gate=AttachGate::new(start);
+    assert!(!gate.observe(at(0),None));
+    assert!(!gate.observe(at(3),Some(strong)));
+    assert!(!gate.observe(at(4),Some(strong)));
+    assert!(gate.observe(at(5),Some(strong)));
+    let changed=AttachSample{renderer:8,..strong};
+    assert!(!gate.observe(at(6),Some(changed)));
+    assert!(!gate.observe(at(7),None));
+    assert!(!gate.observe(at(8),Some(changed)));
+    assert!(gate.observe(at(10),Some(changed)));
+    let mut fallback=AttachGate::new(start);
+    let weak=AttachSample{strong:false,renderer:0,..strong};
+    for s in 0..10 {assert!(!fallback.observe(at(s),Some(weak)));}
+    assert!(fallback.observe(at(10),Some(weak)));
+    assert!(!fallback.observe(at(30),Some(weak)));
+}
+
 pub const FOCUS_DIVIDER_MS:u64=260;
 pub fn focus_divider_frame(from:u8,to:u8,elapsed_ms:f32)->u8 {
     let t=(elapsed_ms/FOCUS_DIVIDER_MS as f32).clamp(0.0,1.0);

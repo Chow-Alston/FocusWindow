@@ -276,8 +276,16 @@ struct PaneMotion {
     progress: f32,
 }
 
+struct AttachWait {
+    gate:workspace::AttachGate,
+    kind:Kind,
+    requested:bool,
+    seen:Instant,
+    ready:bool,
+}
 struct App {
     host: HWND,
+    attach_wait:HashMap<(usize,u32,u64),AttachWait>,
     workspace_managed: Vec<Kind>,
     workspace_pending: Vec<(Kind, Instant)>,
     workspace_network_pending: bool,
@@ -403,6 +411,7 @@ impl App {
         let startup_auto_attach = hidden_startup && settings.auto_attach_enabled();
         Self {
             host,
+            attach_wait:HashMap::new(),
             workspace_managed: vec![],
             workspace_pending: vec![],
             workspace_network_pending: false,
@@ -2523,6 +2532,23 @@ impl App {
         self.focus_current_client(false);
     }
 
+    fn attach_key(c:&Client)->(usize,u32,u64){(c.hwnd as usize,c.pid,c.start_time)}
+    fn delayed_kind(kind:Kind)->bool{matches!(kind,Kind::Qq|Kind::ChatGpt)}
+    fn attach_waiting_kind(&self,kind:Kind)->bool {
+        self.attach_wait.values().any(|v|v.kind==kind && v.requested)
+    }
+    unsafe fn gate_dock(&mut self,i:usize)->bool {
+        let c=&self.clients[i];
+        if c.embedded.is_some() || !Self::delayed_kind(c.kind){return true;}
+        let now=Instant::now();
+        let key=Self::attach_key(c);
+        let sample=c.attach_sample();
+        let entry=self.attach_wait.entry(key).or_insert_with(||AttachWait{gate:workspace::AttachGate::new(now),kind:c.kind,requested:false,seen:now,ready:false});
+        entry.ready=entry.gate.observe(now,sample);
+        entry.requested=!entry.ready;
+        entry.ready
+    }
+
     unsafe fn workspace_state(&self, app: workspace::AppKind) -> workspace::AppState {
         use workspace::AppState::*;
         let kind = app.client_kind();
@@ -2530,7 +2556,7 @@ impl App {
         if let Some(c) = self.clients.iter().find(|c| c.kind == kind && c.valid() && c.embedded.is_some() && !c.hidden_by_close()) {
             return if c.is_login() || (c.login_candidate && c.account.is_none()) { Login } else { Running };
         }
-        if self.workspace_pending.iter().any(|(k, _)| *k == kind) { return Starting; }
+        if self.workspace_pending.iter().any(|(k, _)| *k == kind) || self.attach_waiting_kind(kind) { return Starting; }
         if self.workspace_errors[app.index()] || self.clients.iter().any(|c| c.kind == kind && c.failed.is_some()) { return Error; }
         if self.clients.iter().any(|c| c.kind == kind && c.valid()) { return Existing; }
         if kind==Kind::ChatGpt && self.chatgpt_recover.is_some_and(|(_,_,pid,started,_)|client::chatgpt_process_alive(pid,started)) {return Existing;}
@@ -2590,6 +2616,10 @@ impl App {
         let ids: Vec<_> = self.clients.iter().filter(|c| c.kind == kind && c.valid()).map(|c| c.id).collect();
         if !ids.is_empty() {
             let (ok, failed) = self.dock_ids(&ids);
+            if self.attach_waiting_kind(kind) {
+                SetTimer(self.host,WORKSPACE_TIMER,200,None);
+                return;
+            }
             self.workspace_pending.retain(|(k, _)| *k != kind);
             if ok == 0 && failed > 0 { self.workspace_errors[workspace::AppKind::from_client_kind(kind).index()] = true; }
             self.focus_workspace_target();
@@ -2597,6 +2627,7 @@ impl App {
             return;
         }
         SetTimer(self.host, WORKSPACE_TIMER, 200, None);
+        if self.attach_waiting_kind(kind){self.show_toast(format!("{} 正在初始化，完成后自动接入",kind.label()));return;}
         if kind==Kind::ChatGpt && self.chatgpt_recover.is_some_and(|(_,_,pid,started,_)|client::chatgpt_process_alive(pid,started)) {
             self.show_toast("ChatGPT 仍在后台运行，请点击原生托盘图标恢复窗口");
             return;
@@ -2651,6 +2682,8 @@ impl App {
                 true
             });
             for kind in timed_out {
+                self.attach_wait.retain(|_,v|v.kind!=kind);
+                self.workspace_managed.retain(|k|*k!=kind);
                 self.workspace_errors[workspace::AppKind::from_client_kind(kind).index()] = true;
                 if self.workspace_focus_target == Some(kind) { self.workspace_focus_target = None; }
                 self.show_toast(format!("{} 窗口接管超时，请检查客户端状态后重试", kind.label()));
@@ -2703,6 +2736,7 @@ impl App {
             GetWindowThreadProcessId(*hwnd as HWND,&mut current)!=0 && current==*pid
                 && self.clients.iter().any(|c|c.qq_number()==Some(number.as_str()) && c.valid())
         });
+        let observed=Instant::now();
         let mut discovered=client::discover_managed(&self.workspace_managed,&hidden);
         // Real displayed main windows win over unverified hidden candidates in the same process.
         discovered.sort_by_key(|c| (c.login_candidate,IsWindowVisible(c.hwnd)==0,IsIconic(c.hwnd)!=0));
@@ -2711,9 +2745,29 @@ impl App {
             if c.kind==Kind::Qq && IsWindowVisible(c.hwnd)==0 && IsIconic(c.hwnd)==0
                 && self.clients.iter().any(|old| old.kind==Kind::Qq && old.pid==c.pid && old.start_time==c.start_time
                     && !old.login_candidate && old.valid() && (old.embedded.is_some() || IsWindowVisible(old.hwnd)!=0)) { continue; }
-            if self.clients.iter().any(|old| old.hwnd == c.hwnd) {
+            let key=Self::attach_key(&c);
+            let exact_reattach=reattach.iter().any(|t|t.matches(c.hwnd as usize,c.pid,c.start_time));
+            let auto=exact_reattach || (startup_auto_attach && c.kind!=Kind::ChatGpt)
+                || self.workspace_managed.contains(&c.kind)
+                || (c.kind==Kind::ChatGpt && !self.modal_open && !self.workspace_network_pending);
+            let existing=self.clients.iter().find(|old|old.hwnd==c.hwnd);
+            if existing.is_some_and(|old|old.embedded.is_some()){
+                self.attach_wait.remove(&key);
                 continue;
             }
+            let mut approved=auto;
+            if Self::delayed_kind(c.kind){
+                let sample=c.attach_sample();
+                let wait=self.attach_wait.entry(key).or_insert_with(||AttachWait{gate:workspace::AttachGate::new(observed),kind:c.kind,requested:false,seen:observed,ready:false});
+                wait.seen=observed;
+                wait.ready=wait.gate.observe(observed,sample);
+                if existing.is_none(){wait.requested|=auto;}
+                approved=wait.requested && wait.ready && !self.modal_open && !(c.kind==Kind::ChatGpt && self.workspace_network_pending);
+                // Keep unready automatic candidates outside the managed window
+                // list so account probing and layout cannot mutate their HWND.
+                if existing.is_none() && wait.requested && !approved{continue;}
+            }
+            if existing.is_some(){continue;}
             if c.kind==Kind::ChatGpt {
                 if let Some(i)=self.clients.iter().position(|old|old.kind==Kind::ChatGpt && old.valid()) {
                     // Prefer a newly visible main HWND to a hidden obsolete shell from the same process.
@@ -2729,13 +2783,9 @@ impl App {
             if let Some(name) = self.settings.note_for(&c) {
                 c.note = name;
             }
-            let exact_reattach = reattach
-                .iter()
-                .any(|t| t.matches(c.hwnd as usize, c.pid, c.start_time));
-            if exact_reattach || (startup_auto_attach && c.kind != Kind::ChatGpt)
-                || self.workspace_managed.contains(&c.kind)
-                || (c.kind == Kind::ChatGpt && !self.modal_open && !self.workspace_network_pending) {
+            if approved {
                 let _ = c.attach(self.host);
+                self.attach_wait.remove(&key);
             }
             // A login window may disappear or hide when the client creates its actual main HWND.
             // Keep the same visible application slot only after successful attachment of the successor.
@@ -2763,6 +2813,8 @@ impl App {
             changed = true;
             added += 1;
         }
+        self.attach_wait.retain(|_,v|v.seen==observed);
+        let ready_ids:Vec<_>=self.clients.iter().filter(|c|c.embedded.is_none() && self.attach_wait.get(&Self::attach_key(c)).is_some_and(|v|v.requested && v.ready) && !(c.kind==Kind::ChatGpt && self.workspace_network_pending)).map(|c|c.id).collect();
         let qq_classic_count = client::discover_qq_classic_count(&self.embedded_qq_pids());
         let classic_changed = qq_classic_count != self.qq_classic_count;
         self.qq_classic_count = qq_classic_count;
@@ -2802,6 +2854,7 @@ impl App {
                 PostMessageW(dlg, ui::DIALOG_REFRESH, 0, 0);
             }
         }
+        if !self.modal_open && !ready_ids.is_empty(){self.dock_ids(&ready_ids);self.focus_workspace_target();}
         self.probe_accounts();
         self.apply_accounts();
         added
@@ -3044,6 +3097,8 @@ impl App {
             if self.clients[i].embedded.is_some() {
                 continue;
             }
+            if !self.gate_dock(i){continue;}
+            self.attach_wait.remove(&Self::attach_key(&self.clients[i]));
             match self.clients[i].attach(host) {
                 Ok(()) => {
                     schedule_avatar_recheck_on_dock(&mut self.clients[i], Instant::now());
@@ -3117,6 +3172,8 @@ impl App {
         let Some(idx) = self.index_of(id) else {
             return false;
         };
+        if !self.gate_dock(idx){self.show_toast("窗口正在初始化，稳定后自动接入");return true;}
+        self.attach_wait.remove(&Self::attach_key(&self.clients[idx]));
         if let Err(msg) = self.clients[idx].attach(host) {
             self.refresh_list();
             self.layout();

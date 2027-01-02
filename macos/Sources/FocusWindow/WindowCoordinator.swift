@@ -48,6 +48,16 @@ public final class WindowCoordinator: ObservableObject {
     private let settingsStore: SettingsStore
     private var settings: AppSettings
     private var axElements: [String: AXUIElement] = [:]
+    private struct ReadyObservation {
+        var first:TimeInterval
+        var stable:TimeInterval
+        var last:TimeInterval
+        var frame:CGRect
+        var title:String
+        var launched:Bool
+    }
+    private var readiness:[String:ReadyObservation] = [:]
+    private var pendingDock:Set<String> = []
     private var hiddenPIDsByHost: Set<pid_t> = []
     private var minimizedWindowIDsByHost: Set<String> = []
     private var syncGuard = SyncGuard()
@@ -161,13 +171,21 @@ public final class WindowCoordinator: ObservableObject {
         let removed = windows.filter { !discoveredIDs.contains($0.id) }
         for item in removed {
             axElements.removeValue(forKey: item.id)
+            readiness.removeValue(forKey: item.id)
+            pendingDock.remove(item.id)
             syncGuard.clear(windowID: item.id)
             minimizedWindowIDsByHost.remove(item.id)
         }
         var merged = windows.filter { discoveredIDs.contains($0.id) }
 
+        let now=ProcessInfo.processInfo.systemUptime
         for found in discovered {
             axElements[found.id] = found.element
+            let launched=NSRunningApplication(processIdentifier:found.pid)?.isFinishedLaunching == true
+            let old=readiness[found.id]
+            let continuous=old.map { now-$0.last<=5 } ?? false
+            let stable=continuous && launched && old?.launched==true && old?.frame==found.axFrame && old?.title==found.title
+            readiness[found.id]=ReadyObservation(first:continuous ? old!.first : now,stable:stable ? old!.stable : now,last:now,frame:found.axFrame,title:found.title,launched:launched)
             if let idx = merged.firstIndex(where: { $0.id == found.id }) {
                 merged[idx].title = found.title
                 merged[idx].unreadCount = found.unreadCount
@@ -195,6 +213,7 @@ public final class WindowCoordinator: ObservableObject {
                     lastError: nil
                 )
                 merged.append(newWindow)
+                if autoAttachAuthorized {pendingDock.insert(found.id)}
             }
         }
 
@@ -225,9 +244,9 @@ public final class WindowCoordinator: ObservableObject {
             activeWindowID = windows.first(where: \.isDocked)?.id ?? windows.first?.id
         }
 
-        if autoAttachIfAuthorized {
-            dockAllWindows()
-        }
+        if autoAttachIfAuthorized {pendingDock.formUnion(windows.filter { !$0.isDocked }.map(\.id))}
+        let ready=pendingDock.filter { canDock($0) }
+        for id in ready {dockWindow(id:id)}
 
         notifyUnreadSummary()
     }
@@ -243,6 +262,14 @@ public final class WindowCoordinator: ObservableObject {
         }
     }
 
+    private func canDock(_ id:String)->Bool {
+        guard let observed=readiness[id],observed.launched,observed.frame.width>0,observed.frame.height>0 else{return false}
+        let now=ProcessInfo.processInfo.systemUptime
+        // AppKit launching and AX geometry are only external evidence, not proof
+        // of a loaded renderer. Use the conservative 10s fallback on macOS.
+        return now-observed.first>=10 && now-observed.stable>=2 && now-observed.last<=5
+    }
+
     public func dockWindow(id: String) {
         guard let idx = windows.firstIndex(where: { $0.id == id }) else { return }
         guard axElements[id] != nil else {
@@ -250,6 +277,8 @@ public final class WindowCoordinator: ObservableObject {
             showBanner(windows[idx].lastError ?? "")
             return
         }
+        if !canDock(id){pendingDock.insert(id);showBanner("窗口正在初始化，稳定后自动接入");return}
+        pendingDock.remove(id)
         windows[idx].isDocked = true
         windows[idx].lastError = nil
         let pid = windows[idx].pid
@@ -263,6 +292,8 @@ public final class WindowCoordinator: ObservableObject {
         let undocked = windows.filter { !$0.isDocked }
         guard !undocked.isEmpty else { return }
         for item in undocked {
+            guard canDock(item.id) else {pendingDock.insert(item.id);continue}
+            pendingDock.remove(item.id)
             if let idx = windows.firstIndex(where: { $0.id == item.id }), axElements[item.id] != nil {
                 windows[idx].isDocked = true
                 windows[idx].lastError = nil
@@ -279,6 +310,7 @@ public final class WindowCoordinator: ObservableObject {
     }
 
     public func detachWindow(id: String) {
+        pendingDock.remove(id)
         guard let idx = windows.firstIndex(where: { $0.id == id }) else { return }
         let pid = windows[idx].pid
         restoreSingleWindowVisibility(id: id, pid: pid)
@@ -561,6 +593,7 @@ public final class WindowCoordinator: ObservableObject {
 
     public func setAutoAttachAuthorized(_ enabled: Bool) {
         autoAttachAuthorized = enabled
+        if !enabled {pendingDock.removeAll()}
         settings.autoAttachAuthorized = enabled
         saveSettingsSnapshot()
     }
