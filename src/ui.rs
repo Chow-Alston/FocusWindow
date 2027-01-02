@@ -3082,7 +3082,8 @@ impl Canvas {
                 || (item.badge_mode == desktop::BadgeMode::Account && item.account_avatar.is_none()) {
                 self.draw_platform_badge(tile[0], tile[1], tile[2], item.kind);
             } else {
-                self.draw_item_avatar(item, tile, tile_base, tile_alpha);
+                // Keep the source raster at least as large as the animated destination.
+                self.draw_item_avatar(item, tile, tile_base * 1.09, tile_alpha);
                 self.draw_platform_badge(tile[0] + tile[2] - 14.0, tile[1] + tile[3] - 14.0, 17.0, item.kind);
             }
 
