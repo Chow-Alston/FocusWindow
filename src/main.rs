@@ -5232,6 +5232,14 @@ unsafe fn run_pending_modal(host: HWND) {
                                 }
                             });
                         }
+                        dialogs::SettingsAction::GithubConnect => {
+                            updater::github_connect_click(dlg);
+                            APP.with(|cell| {
+                                if let Ok(mut s) = cell.try_borrow_mut() {
+                                    if let Some(app) = s.as_mut() { app.update_etag = None; }
+                                }
+                            });
+                        }
                         dialogs::SettingsAction::CheckUpdate => {
                             APP.with(|cell| {
                                 if let Ok(mut s) = cell.try_borrow_mut() {
