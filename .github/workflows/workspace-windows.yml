@@ -1,7 +1,7 @@
 name: FocusWindow dual-platform build
 on:
   push:
-    branches: ['feature/unified-workspace']
+    branches: ['feature/unified-workspace', 'fix/preview-18']
   workflow_dispatch:
 permissions:
   contents: read
@@ -57,16 +57,16 @@ jobs:
       - name: Hash
         shell: pwsh
         run: |
-          $name = "FocusWindow-Workspace-v1.4.0-preview.17.exe"
+          $name = "FocusWindow-Workspace-v1.4.18.exe"
           Copy-Item target/release/FocusWindow.exe "target/release/$name"
           $hash = (Get-FileHash "target/release/$name" -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  $name" | Set-Content -Encoding ascii "target/release/$name.sha256"
       - uses: actions/upload-artifact@v4
         with:
-          name: FocusWindow-Workspace-v1.4.0-preview.17-win-x64
+          name: FocusWindow-Workspace-v1.4.18-win-x64
           path: |
-            target/release/FocusWindow-Workspace-v1.4.0-preview.17.exe
-            target/release/FocusWindow-Workspace-v1.4.0-preview.17.exe.sha256
+            target/release/FocusWindow-Workspace-v1.4.18.exe
+            target/release/FocusWindow-Workspace-v1.4.18.exe.sha256
           if-no-files-found: error
       - name: Record packaged executable
         id: packaged
@@ -87,14 +87,14 @@ jobs:
         run: bash macos/build.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: FocusWindow-Workspace-v1.4.0-preview.17-macos-x64
+          name: FocusWindow-Workspace-v1.4.18-macos-x64
           path: |
             macos/dist/*.zip
             macos/dist/*.sha256
           if-no-files-found: error
   preview-release:
     needs: [windows, macos]
-    if: ${{ always() && needs.windows.result == 'success' && needs.windows.outputs.packaged == 'true' && needs.macos.result == 'success' }}
+    if: ${{ always() && github.ref == 'refs/heads/feature/unified-workspace' && needs.windows.result == 'success' && needs.windows.outputs.packaged == 'true' && needs.macos.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
