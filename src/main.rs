@@ -639,6 +639,13 @@ impl App {
         let Some(info) = target else {
             return;
         };
+        if let Err(e)=updater::validate_update_candidate(&info,updater::CURRENT_VERSION){
+            self.last_available=None;
+            self.update_etag=None;
+            self.update_state=UpdateState::Error{message:e.to_string(),release_url:updater::DEFAULT_RELEASE_PAGE.into(),retry_info:None};
+            self.redraw_host();
+            return;
+        }
         let Some(exe_dir) = std::env::current_exe()
             .ok()
             .and_then(|p| p.parent().map(std::path::Path::to_path_buf))
@@ -687,6 +694,12 @@ impl App {
             match ev {
                 updater::WorkerEvent::CheckDone { manual, result } => match result {
                     Ok(updater::CheckOutcome::UpdateAvailable { info, etag }) => {
+                        if let Err(e)=updater::validate_update_candidate(&info,updater::CURRENT_VERSION){
+                            self.last_available=None;
+                            self.update_etag=None;
+                            self.update_state=UpdateState::Error{message:e.to_string(),release_url:updater::DEFAULT_RELEASE_PAGE.into(),retry_info:None};
+                            continue;
+                        }
                         if etag.is_some() {
                             self.update_etag = etag;
                         }
@@ -791,6 +804,29 @@ impl App {
         let Some((info, staged_path)) = self.pending_apply.take() else {
             return;
         };
+        if let Err(e)=updater::verify_staged_update(&info,&staged_path){
+            let _=std::fs::remove_file(&staged_path);
+            self.last_available=None;
+            self.update_etag=None;
+            self.update_state=UpdateState::Error{message:e.to_string(),release_url:updater::DEFAULT_RELEASE_PAGE.into(),retry_info:None};
+            self.redraw_host();
+            return;
+        }
+        let prompt=format!("已验证新版本 {}（当前 {}）。现在安装并重启 FocusWindow？",info.version,updater::CURRENT_VERSION);
+        if MessageBoxW(self.host,wide(&prompt).as_ptr(),w!("FocusWindow 更新"),MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2)!=IDYES {
+            let _=std::fs::remove_file(&staged_path);
+            self.update_state=UpdateState::Available(info);
+            self.redraw_host();
+            return;
+        }
+        // Recheck after the confirmation dialog, before detaching any client.
+        if let Err(e)=updater::verify_staged_update(&info,&staged_path){
+            let _=std::fs::remove_file(&staged_path);
+            self.last_available=None;
+            self.update_state=UpdateState::Error{message:e.to_string(),release_url:updater::DEFAULT_RELEASE_PAGE.into(),retry_info:None};
+            self.redraw_host();
+            return;
+        }
         let Ok(current_exe) = std::env::current_exe() else {
             self.update_state = UpdateState::Error {
                 message: "无法获取当前程序路径".into(),

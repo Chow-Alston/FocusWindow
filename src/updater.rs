@@ -368,7 +368,9 @@ pub fn parse_release_json(
         .ok_or_else(|| UpdateError::InvalidResponse("当前版本号格式异常".into()))?;
     let remote = Version::parse(&rel.tag_name)
         .ok_or_else(|| UpdateError::InvalidResponse(format!("无法解析版本号 {}", rel.tag_name)))?;
-    let eligible=if rel.prerelease {
+    let eligible=if current.prerelease.is_none() && remote.prerelease.is_some() {
+        false // Numeric builds never return to the legacy preview.N channel.
+    } else if rel.prerelease {
         workspace_preview_channel(&current)
             && remote.prerelease.as_deref().is_none_or(|s|s.starts_with("preview."))
             && remote>current
@@ -1349,6 +1351,99 @@ pub fn check_release(
     check_release_api(api_url, etag, current_version)
 }
 
+/// This gate is independent of the network parser and applies again at install.
+pub fn validate_update_candidate(info:&ReleaseInfo,current_version:&str)->Result<Version,UpdateError> {
+    let reject=|msg:&str|UpdateError::InvalidResponse(msg.to_owned());
+    let current=Version::parse(current_version).ok_or_else(||reject("当前版本无效"))?;
+    let remote=Version::parse(&info.tag).ok_or_else(||reject("发行标签无效"))?;
+    if remote.prerelease.is_some() || remote<=current || info.version!=remote.normalized() || info.tag!=format!("v{}",remote.normalized()) {
+        return Err(reject("拒绝旧版本、同版本、旧 Preview 渠道或不一致的版本标签"));
+    }
+    let expected=format!("https://github.com/Chow-Alston/FocusWindow/releases/download/{}/FocusWindow-Workspace-{}.exe",info.tag,info.tag);
+    if info.download_url!=expected || info.asset_size==0 || info.sha256.as_ref().is_none_or(|s|s.len()!=64 || !s.bytes().all(|b|b.is_ascii_hexdigit())) {
+        return Err(reject("拒绝来源、文件名、大小或 SHA-256 不符合发行规范的安装包"));
+    }
+    Ok(remote)
+}
+
+// Query the native fixed VERSIONINFO without executing the downloaded file.
+#[link(name="version")]
+extern "system" {
+    #[link_name="GetFileVersionInfoSizeW"]
+    fn version_size(path:*const u16,handle:*mut u32)->u32;
+    #[link_name="GetFileVersionInfoW"]
+    fn version_read(path:*const u16,handle:u32,len:u32,data:*mut c_void)->i32;
+    #[link_name="VerQueryValueW"]
+    fn version_query(data:*const c_void,sub:*const u16,value:*mut *mut c_void,len:*mut u32)->i32;
+}
+fn fixed_version_matches(words:&[u32],expected:&Version)->bool {
+    if words.len()<13 || words[0]!=0xFEEF04BD || expected.prerelease.is_some(){return false;}
+    let matches=|ms:u32,ls:u32| u64::from(ms>>16)==expected.major && u64::from(ms&0xffff)==expected.minor && u64::from(ls>>16)==expected.patch && ls&0xffff==0;
+    matches(words[2],words[3]) && matches(words[4],words[5])
+}
+fn verify_native_version(path:&Path,expected:&Version)->Result<(),UpdateError>{
+    use std::os::windows::ffi::OsStrExt;
+    let name:Vec<u16>=path.as_os_str().encode_wide().chain(Some(0)).collect();
+    let error=||UpdateError::InvalidResponse("EXE 内部 FileVersion/ProductVersion 缺失或与发行版本不一致".into());
+    unsafe{
+        let mut handle=0;
+        let size=version_size(name.as_ptr(),&mut handle);
+        if size==0 || size>4*1024*1024{return Err(error());}
+        let mut data=vec![0u8;size as usize];
+        if version_read(name.as_ptr(),0,size,data.as_mut_ptr().cast())==0{return Err(error());}
+        let mut value:*mut c_void=null_mut();
+        let mut len=0;
+        let root=[92u16,0];
+        if version_query(data.as_ptr().cast(),root.as_ptr(),&mut value,&mut len)==0 || value.is_null() || len<52{return Err(error());}
+        let base=data.as_ptr() as usize;
+        let address=value as usize;
+        if address<base || address.checked_add(52).is_none_or(|end|end>base+data.len()){return Err(error());}
+        let words:[u32;13]=std::array::from_fn(|i|std::ptr::read_unaligned(value.cast::<u32>().add(i)));
+        if !fixed_version_matches(&words,expected){return Err(error());}
+    }
+    Ok(())
+}
+pub fn verify_staged_update(info:&ReleaseInfo,path:&Path)->Result<(),UpdateError>{
+    let expected=validate_update_candidate(info,CURRENT_VERSION)?;
+    let current_path=std::env::current_exe().map_err(|e|UpdateError::Io(e.to_string()))?;
+    let current=Version::parse(CURRENT_VERSION).ok_or_else(||UpdateError::InvalidResponse("当前版本无效".into()))?;
+    verify_native_version(&current_path,&current)?;
+    validate_pe64(path)?;
+    verify_native_version(path,&expected)?;
+    let mut file=File::open(path).map_err(|e|UpdateError::Io(e.to_string()))?;
+    let actual=file.metadata().map_err(|e|UpdateError::Io(e.to_string()))?.len();
+    if actual!=info.asset_size{return Err(UpdateError::SizeMismatch{expected:info.asset_size,actual});}
+    let mut hasher=Sha256::new()?;
+    let mut buf=[0u8;64*1024];
+    loop {let n=file.read(&mut buf).map_err(|e|UpdateError::Io(e.to_string()))?;if n==0{break;}hasher.update(&buf[..n])?;}
+    let hash=hasher.finalize_hex()?;
+    let expected_hash=info.sha256.as_ref().unwrap();
+    if !hash.eq_ignore_ascii_case(expected_hash){return Err(UpdateError::HashMismatch{expected:expected_hash.clone(),actual:hash});}
+    Ok(())
+}
+#[test]
+fn workspace_update_rejects_downgrade_and_mismatched_binary_version(){
+    fn info(v:&str)->ReleaseInfo {
+        ReleaseInfo{tag:format!("v{v}"),version:v.into(),html_url:DEFAULT_RELEASE_PAGE.into(),body:String::new(),download_url:format!("https://github.com/Chow-Alston/FocusWindow/releases/download/v{v}/FocusWindow-Workspace-v{v}.exe"),asset_size:1000,sha256:Some("a".repeat(64))}
+    }
+    for v in ["1.4.0-preview.12","1.4.0-preview.17","1.4.17","1.4.18","1.5.0-preview.1"] {
+        assert!(validate_update_candidate(&info(v),"1.4.18").is_err(),"{v}");
+    }
+    let good=info("1.4.19");
+    assert!(validate_update_candidate(&good,"1.4.18").is_ok());
+    let mut wrong=good.clone();wrong.download_url=info("1.4.0-preview.12").download_url;
+    assert!(validate_update_candidate(&wrong,"1.4.18").is_err());
+    wrong=good.clone();wrong.sha256=None;
+    assert!(validate_update_candidate(&wrong,"1.4.18").is_err());
+    let mut fixed=[0u32;13];fixed[0]=0xFEEF04BD;fixed[2]=0x00010004;fixed[3]=19<<16;fixed[4]=fixed[2];fixed[5]=fixed[3];
+    let v=Version::parse("1.4.19").unwrap();
+    assert!(fixed_version_matches(&fixed,&v));
+    fixed[5]=12<<16;
+    assert!(!fixed_version_matches(&fixed,&v));
+    fixed[5]=19<<16;fixed[3]=0;
+    assert!(!fixed_version_matches(&fixed,&v));
+}
+
 pub fn download_and_verify<F>(
     info: &ReleaseInfo,
     exe_dir: &Path,
@@ -1672,11 +1767,14 @@ pub fn spawn_download(
     let host_raw = host as usize;
     std::thread::spawn(move || {
         let progress_tx = tx.clone();
-        let result = download_and_verify(&info, &exe_dir, &cancel, move |downloaded, total| {
-            let _ = progress_tx.send(WorkerEvent::DownloadProgress { downloaded, total });
-            unsafe {
-                PostMessageW(host_raw as HWND, UPDATE_EVENT, 0, 0);
-            }
+        let result = validate_update_candidate(&info,CURRENT_VERSION).and_then(|_|{
+            download_and_verify(&info, &exe_dir, &cancel, move |downloaded, total| {
+                let _ = progress_tx.send(WorkerEvent::DownloadProgress { downloaded, total });
+                unsafe {PostMessageW(host_raw as HWND, UPDATE_EVENT, 0, 0);}
+            }).and_then(|path|{
+                if let Err(e)=verify_staged_update(&info,&path){let _=fs::remove_file(&path);return Err(e);}
+                Ok(path)
+            })
         });
         let _ = tx.send(WorkerEvent::DownloadDone { info, result });
         unsafe {

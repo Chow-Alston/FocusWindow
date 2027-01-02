@@ -72,6 +72,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked --bin FocusWindow workspace_mixed_rail_hit_geometry
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked --bin FocusWindow workspace_update_rejects_downgrade_and_mismatched_binary_version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked --bin FocusWindow workspace_preview_release_channel_handles_empty_and_versioned_assets
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked --bin FocusWindow add_dialog_layout_and_hit_coordinates
@@ -83,6 +85,8 @@ jobs:
           $version = [regex]::Match((Get-Content Cargo.toml -Raw), '(?m)^version = "([0-9]+\.[0-9]+\.[0-9]+)"').Groups[1].Value
           if (!$version) { throw "Invalid numeric package version" }
           "FW_VERSION=$version" >> $env:GITHUB_ENV
+          $vi = (Get-Item target/release/FocusWindow.exe).VersionInfo
+          if ($vi.ProductVersion -ne $version -or $vi.FileVersion -ne "$version.0") { throw "EXE version metadata mismatch" }
           $name = "FocusWindow-Workspace-v$version.exe"
           Copy-Item target/release/FocusWindow.exe "target/release/$name"
           $hash = (Get-FileHash "target/release/$name" -Algorithm SHA256).Hash.ToLowerInvariant()
