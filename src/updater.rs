@@ -984,7 +984,9 @@ fn safe_gh_field(s:&str)->bool {
 fn github_client_id()->Option<String>{
     let value=std::env::var("FOCUSWINDOW_GITHUB_CLIENT_ID").ok()
         .or_else(||std::env::current_exe().ok().and_then(|p|p.parent().map(|d|d.join("github-client-id.txt"))).and_then(|p|fs::read_to_string(p).ok()))
-        .or_else(||option_env!("FOCUSWINDOW_GITHUB_CLIENT_ID").map(str::to_owned))?;
+        .or_else(||option_env!("FOCUSWINDOW_GITHUB_CLIENT_ID").map(str::to_owned))
+        // Public OAuth application identifier; not a client secret or access token.
+        .or_else(||Some("Ov23limObvgYaUscUxS1".to_owned()))?;
     let s=value.trim();
     safe_gh_field(s).then(||s.to_owned())
 }
