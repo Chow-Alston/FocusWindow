@@ -18,6 +18,8 @@ use windows_sys::Win32::{
 };
 
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
+// Numeric workspace test builds retain preview-channel opt-in independent of SemVer spelling.
+const WORKSPACE_PREVIEW_BUILD: bool = true;
 #[allow(dead_code)]
 pub const DEFAULT_RELEASE_API: &str =
     "https://api.github.com/repos/Chow-Alston/FocusWindow/releases?per_page=20";
@@ -130,6 +132,11 @@ impl PartialOrd for Version {
 /// 常规仅当远端为正式版且严格高于当前版本时返回 true。
 pub fn is_newer_stable(remote: &Version, current: &Version) -> bool {
     !remote.is_prerelease() && remote > current
+}
+
+fn workspace_preview_channel(current: &Version) -> bool {
+    current.prerelease.as_deref().is_some_and(|s| s.starts_with("preview."))
+        || (WORKSPACE_PREVIEW_BUILD && current.normalized() == CURRENT_VERSION)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -360,8 +367,11 @@ pub fn parse_release_json(
         .ok_or_else(|| UpdateError::InvalidResponse("当前版本号格式异常".into()))?;
     let remote = Version::parse(&rel.tag_name)
         .ok_or_else(|| UpdateError::InvalidResponse(format!("无法解析版本号 {}", rel.tag_name)))?;
-    let preview_channel=current.prerelease.as_deref().is_some_and(|s|s.starts_with("preview."));
-    let eligible=if rel.prerelease {preview_channel && remote.prerelease.as_deref().is_some_and(|s|s.starts_with("preview.")) && remote>current} else {is_newer_stable(&remote,&current)};
+    let eligible=if rel.prerelease {
+        workspace_preview_channel(&current)
+            && remote.prerelease.as_deref().is_none_or(|s|s.starts_with("preview."))
+            && remote>current
+    } else {is_newer_stable(&remote,&current)};
     if rel.draft || !eligible {
         return Ok(CheckOutcome::UpToDate {
             latest_tag: rel.tag_name,
@@ -1055,7 +1065,7 @@ fn parse_release_list(bytes:&[u8],current:&str,etag:Option<String>)->Result<Chec
     for rel in releases {
         if rel.draft {continue;}
         let Some(version)=Version::parse(&rel.tag_name) else{continue;};
-        if !rel.prerelease || current_version.is_prerelease() {
+        if !rel.prerelease || workspace_preview_channel(&current_version) {
             if latest.as_ref().is_none_or(|v|version>*v){latest=Some(version.clone());}
         }
         let encoded=serde_json::to_vec(&rel).map_err(|e|UpdateError::InvalidResponse(e.to_string()))?;
@@ -1080,6 +1090,10 @@ fn workspace_preview_release_channel_handles_empty_and_versioned_assets() {
     let body=format!(r#"[{{"tag_name":"v1.4.0-preview.8","prerelease":true,"assets":[{{"name":"FocusWindow-Workspace-v1.4.0-preview.8.exe","browser_download_url":"https://github.com/Chow-Alston/FocusWindow/releases/download/v1.4.0-preview.8/FocusWindow-Workspace-v1.4.0-preview.8.exe","size":1000,"digest":"sha256:{digest}"}}]}}]"#);
     assert!(matches!(parse_release_list(body.as_bytes(),"1.4.0-preview.7",None).unwrap(),CheckOutcome::UpdateAvailable{..}));
     assert!(matches!(parse_release_list(body.as_bytes(),"1.3.0",None).unwrap(),CheckOutcome::UpToDate{..}));
+    let numeric = body.replace("1.4.0-preview.8", "1.4.19");
+    assert!(matches!(parse_release_list(numeric.as_bytes(),"1.4.0-preview.17",None).unwrap(),CheckOutcome::UpdateAvailable{..}));
+    assert!(matches!(parse_release_list(numeric.as_bytes(),CURRENT_VERSION,None).unwrap(),CheckOutcome::UpdateAvailable{..}));
+    assert!(matches!(parse_release_list(numeric.as_bytes(),"1.3.0",None).unwrap(),CheckOutcome::UpToDate{..}));
 }
 
 pub fn check_release(
