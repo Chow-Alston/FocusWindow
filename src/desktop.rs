@@ -205,7 +205,27 @@ pub fn update_interval(minutes:u32)->u32 {
 }
 pub fn update_interval_label(minutes:u32)->String {
     let n=update_interval(minutes);
-    format!("{} 天 {} 小时 {} 分钟",n/1440,n%1440/60,n%60)
+    let d=(n/1440).min(7);
+    format!("{} 天 {} 小时 {} 分钟",d,(n-d*1440)/60,n%60)
+}
+/// Normalize every edit, including pasted text, without integer overflow.
+/// Keep an empty field while the user is editing it.
+pub fn numeric_update_edit(raw:&str,max:u32)->String {
+    let digits:String=raw.bytes().filter(u8::is_ascii_digit).map(char::from).collect();
+    if digits.is_empty(){return digits;}
+    let n=digits.bytes().fold(0u32,|n,d|n.saturating_mul(10).saturating_add(u32::from(d-b'0')).min(max));
+    if digits.len()<=max.to_string().len() && digits.parse::<u32>().ok()==Some(n){digits}
+    else{n.to_string()}
+}
+#[test]
+fn update_numeric_edit_rejects_symbols_and_clamps() {
+    assert_eq!(numeric_update_edit("99",24),"24");
+    assert_eq!(numeric_update_edit("7",7),"7");
+    assert_eq!(numeric_update_edit(" 1a-2. ",59),"12");
+    assert_eq!(numeric_update_edit("１２",59),"");
+    assert_eq!(numeric_update_edit("999999999999999999999999999",59),"59");
+    assert_eq!(numeric_update_edit("05",59),"05");
+    assert_eq!(numeric_update_edit("",24),"");
 }
 pub fn update_interval_parts(d:u32,h:u32,m:u32)->Option<u32> {
     if d>7 || h>24 || m>59 {return None;}

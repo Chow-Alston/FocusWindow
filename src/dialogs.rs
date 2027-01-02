@@ -735,13 +735,35 @@ unsafe extern "system" fn update_preferences_proc(w:HWND,msg:u32,wp:usize,lp:isi
         match msg {
             WM_CLOSE=>{s.done=true;return 0;}
             WM_COMMAND=>{
-                match wp&0xffff {
+                let id=wp&0xffff;
+                let notice=(wp>>16)&0xffff;
+                if (20..=22).contains(&id) && notice==CBN_EDITCHANGE as usize {
+                    let i=id-20;
+                    let h=s.boxes[i];
+                    let max=[7,24,59][i];
+                    let mut buf=vec![0u16;GetWindowTextLengthW(h).max(0) as usize+1];
+                    let len=GetWindowTextW(h,buf.as_mut_ptr(),buf.len() as i32).max(0) as usize;
+                    let raw=String::from_utf16_lossy(&buf[..len]);
+                    let normalized=desktop::numeric_update_edit(&raw,max);
+                    if normalized!=raw {
+                        SetWindowTextW(h,wide(&normalized).as_ptr());
+                        SendMessageW(h,CB_SETEDITSEL,0,(-1i32) as isize);
+                    }
+                    if !normalized.is_empty() && normalized.len()>=max.to_string().len() {
+                        let next=if i<2{s.boxes[i+1]}else{s.startup};
+                        SetFocus(next);
+                        if i<2 {SendMessageW(next,CB_SETEDITSEL,0,0xffff0000u32 as isize);}
+                    }
+                    return 0;
+                }
+                match id {
                     1=>{
                         let mut nums=[0u32;3];
                         for (i,h) in s.boxes.iter().enumerate() {
                             let mut buf=[0u16;16];
                             let len=GetWindowTextW(*h,buf.as_mut_ptr(),buf.len() as i32);
-                            let Some(n)=String::from_utf16_lossy(&buf[..len.max(0) as usize]).trim().parse::<u32>().ok() else {
+                            let raw=String::from_utf16_lossy(&buf[..len.max(0) as usize]);
+                            let Some(n)=raw.parse::<u32>().ok().filter(|_|!raw.is_empty() && raw.bytes().all(|b|b.is_ascii_digit())) else {
                                 MessageBoxW(w,w!("请输入有效的整数。"),w!("更新设置"),MB_OK|MB_ICONWARNING);return 0;
                             };
                             nums[i]=n;
@@ -790,6 +812,11 @@ unsafe fn update_preferences_dialog(owner:HWND,snap:&SettingsSnap)->Option<Setti
         let box_=control(w!("COMBOBOX"),"",WS_TABSTOP|CBS_DROPDOWN as u32|WS_VSCROLL,x,65,110,180,20+i);
         for v in 0..=max {SendMessageW(box_,CB_ADDSTRING,0,wide(&v.to_string()).as_ptr() as isize);}
         SetWindowTextW(box_,wide(&value.to_string()).as_ptr());
+        let mut info=COMBOBOXINFO{cbSize:size_of::<COMBOBOXINFO>() as u32,..Default::default()};
+        if GetComboBoxInfo(box_,&mut info)!=0 && !info.hwndItem.is_null(){
+            let style=GetWindowLongW(info.hwndItem,GWL_STYLE);
+            SetWindowLongW(info.hwndItem,GWL_STYLE,style|ES_NUMBER as i32);
+        }
         boxes[i]=box_;
     }
     let startup=control(w!("BUTTON"),"启动时检查更新",WS_TABSTOP|BS_AUTOCHECKBOX as u32,18,106,360,24,30);

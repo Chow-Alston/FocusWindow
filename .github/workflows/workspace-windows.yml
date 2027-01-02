@@ -45,6 +45,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked --bin FocusWindow workspace_slide_clips_native_windows_at_moving_rail
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked --bin FocusWindow update_numeric_edit_rejects_symbols_and_clamps
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked --bin FocusWindow update_interval_migration_and_validation
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked --bin FocusWindow workspace_vacant_page_is_covered_by_single_entry_without_blank_frame
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked --bin FocusWindow workspace_slide_native_panes_never_cross_rail
