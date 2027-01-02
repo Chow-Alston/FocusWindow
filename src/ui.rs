@@ -2769,13 +2769,18 @@ impl Canvas {
         let dpi_f = dpi_u as f32;
         self.current_dpi.set(dpi_u);
         let p = palette(v.dark);
-        let want_bg = motion_surface_bg(compute_surface_bg(
+        let mut base_bg = compute_surface_bg(
             p.frame,
             self.glass_host,
             l.show_vacant,
             v.active_item.as_ref(),
             l.side_px,
-        ), v.wechat_slide_span, p.ground);
+        );
+        // The outgoing WeChat pane remains visible while another client pushes it.
+        if self.glass_host && !l.show_vacant && v.wechat_slide_span.is_some() {
+            base_bg.transparent_from_x=Some(l.side_px.max(0));
+        }
+        let want_bg = motion_surface_bg(base_bg, v.wechat_slide_span, p.ground);
         let (dxgi_surf, target_bmp, extra_clip) = {
             let Some(d) = &mut self.dcomp else {
                 return Err(windows::core::Error::from_hresult(windows::core::HRESULT(

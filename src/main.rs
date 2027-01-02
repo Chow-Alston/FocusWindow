@@ -270,6 +270,7 @@ struct PaneMotion {
     started: Instant,
     // Stable ID, logical old/new visible rectangles, leaving, reveal from left.
     entries: Vec<(u64, RECT, RECT, bool, bool)>,
+    push: bool,
     rail_from: f32,
     rail_to: f32,
     progress: f32,
@@ -1271,6 +1272,19 @@ impl App {
         // During single-pane WeChat entry the glass opening must follow the
         // clipped native pane, rather than exposing the whole work area at t=0.
         let wechat_slide_span = self.pane_motion.as_ref().and_then(|m| {
+            if m.push {
+                let r=self.workspace_area();
+                let work=workspace::Area{x:r.left,y:r.top,width:r.right-r.left,height:r.bottom-r.top};
+                let [incoming,outgoing]=workspace::push_pair_frame(work,m.progress,ui::scale(8,GetDpiForWindow(self.host).max(96) as i32));
+                let mut span:Option<(i32,i32)>=None;
+                for (id,_,_,leaving,_) in &m.entries {
+                    if self.index_of(*id).is_some_and(|i|self.clients[i].kind==Kind::WeChat) {
+                        let a=if *leaving {outgoing}else{incoming};
+                        span=Some(span.map_or((a.x,a.x+a.width),|(l,r)|(l.min(a.x),r.max(a.x+a.width))));
+                    }
+                }
+                return span;
+            }
             if m.entries.len() != 1 { return None; }
             let (id, from, to, leaving, align_right) = &m.entries[0];
             if *leaving || self.index_of(*id).is_none_or(|i|self.clients[i].kind != Kind::WeChat) { return None; }
@@ -1332,7 +1346,7 @@ impl App {
     }
 
     unsafe fn invalidate_host(&self) {
-        if self.settings.workspace.split || self.pane_motion.as_ref().is_some_and(|m| m.entries.len()==1 && m.entries.iter().any(|(id,_,_,leaving,_)| !*leaving && self.index_of(*id).is_some_and(|i|self.clients[i].kind==Kind::WeChat))) {
+        if self.settings.workspace.split || self.pane_motion.as_ref().is_some_and(|m| m.push || (m.entries.len()==1 && m.entries.iter().any(|(id,_,_,leaving,_)| !*leaving && self.index_of(*id).is_some_and(|i|self.clients[i].kind==Kind::WeChat)))) {
             InvalidateRect(self.host, null(), 0);
         } else if self.current().is_some_and(|c| c.embedded.is_some()) {
             let area = self.workspace_area();
@@ -1653,7 +1667,9 @@ impl App {
             let area=self.workspace_area();
             let targets=self.shown_rects(area);
             let live=IsWindowVisible(self.host)!=0 && IsIconic(self.host)==0;
-            for (id,_,_,_,_) in m.entries {
+            let mut entries=m.entries;
+            if m.push { entries.sort_by_key(|(_,_,_,leaving,_)| !*leaving); }
+            for (id,_,_,_,_) in entries {
                 if let Some(i)=self.index_of(id) {
                     let c=&self.clients[i];
                     if let Some((_,r))=targets.iter().find(|(key,_)|*key==id) {
@@ -1680,9 +1696,10 @@ impl App {
         let before_ids:Vec<_>=before.iter().map(|(id,_)| *id).collect();
         let after_ids:Vec<_>=after.iter().map(|(id,_)| *id).collect();
         if before_ids==after_ids || (before.len()==2 && after.len()==2) { return; }
-        // Keep ChatGPT on its native final rectangle: never apply transient regions
-        // to its compositor during a split enter/exit or single-pane replacement.
-        if before_ids.iter().chain(&after_ids).any(|id|self.index_of(*id).is_some_and(|i|self.clients[i].kind==Kind::ChatGpt)) {
+        let push=before.len()==1 && after.len()==1 && before_ids!=after_ids;
+        // Single-pane replacement uses real adjacent rectangles, not transient
+        // HWND regions; keep the existing ChatGPT guard for other transitions.
+        if !push && before_ids.iter().chain(&after_ids).any(|id|self.index_of(*id).is_some_and(|i|self.clients[i].kind==Kind::ChatGpt)) {
             self.rail_progress=if self.settings.collapsed {0.0}else{1.0};
             return;
         }
@@ -1706,7 +1723,7 @@ impl App {
             }
         }
         if !entries.is_empty() {
-            self.pane_motion=Some(PaneMotion{started:Instant::now(),entries,
+            self.pane_motion=Some(PaneMotion{started:Instant::now(),entries,push,
                 rail_from:self.rail_progress,rail_to:if self.settings.collapsed {0.0} else {1.0},progress:0.0});
             self.start_anim();
         }
@@ -1835,6 +1852,24 @@ impl App {
             if IsIconic(self.host)!=0 || IsWindowVisible(self.host)==0 { return; }
             let t=motion.progress;
             let as_area=|r:RECT| workspace::Area{x:r.left,y:r.top,width:r.right-r.left,height:r.bottom-r.top};
+            if motion.push {
+                let [incoming,outgoing]=workspace::push_pair_frame(as_area(area),t,ui::scale(8,GetDpiForWindow(self.host).max(96) as i32));
+                for c in &self.clients {
+                    if !motion.entries.iter().any(|(id,_,_,_,_)| *id==c.id) { c.place(area,false,false,false,false); }
+                }
+                // First move/shrink the old pane, then grow the new one into
+                // the vacated space. Never stack two full-size native panes.
+                for leaving in [true,false] {
+                    for (id,_,_,is_leaving,_) in &motion.entries {
+                        if leaving!=*is_leaving {continue;}
+                        let Some(i)=self.index_of(*id) else {continue;};
+                        let a=if leaving {outgoing}else{incoming};
+                        let r=RECT{left:a.x,top:a.y,right:a.x+a.width,bottom:a.y+a.height};
+                        self.clients[i].place(r,true,a.width>0 && a.height>0,false,false);
+                    }
+                }
+                return;
+            }
             let mut frames: Vec<_>=motion.entries.iter().filter_map(|(id,a,b,_,align_right)| {
                 let i=self.index_of(*id)?;
                 let (pane,clip)=workspace::bounded_slide_frame(as_area(*a),as_area(*b),t,as_area(area),*align_right);

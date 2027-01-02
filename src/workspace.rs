@@ -469,6 +469,42 @@ fn workspace_slide_native_panes_never_cross_rail() {
     }
 }
 
+/// A single moving divider drives both native rectangles. The gap is
+/// identical to split view except when it collapses at either endpoint.
+pub fn push_pair_frame(work: Area, progress: f32, gap: i32) -> [Area; 2] {
+    let width = work.width.max(0);
+    let center = (width as f32 * progress.clamp(0.0, 1.0)).round() as i32;
+    let gap = gap.max(0).min(center.saturating_mul(2)).min((width-center).saturating_mul(2));
+    let left = center-gap/2;
+    let right = left+gap;
+    [Area { width: left, ..work }, Area { x: work.x+right, width: width-right, ..work }]
+}
+
+#[test]
+fn workspace_push_pair_has_shared_nonoverlapping_divider() {
+    for (width,gap) in [(1184,8),(1185,12),(400,16),(1,8)] {
+        let work = Area{x:216,y:0,width,height:760};
+        let mut last=0;
+        let mut last_right=work.x;
+        for step in 0..=100 {
+            let t=step as f32/100.0;
+            let [new,old]=push_pair_frame(work,t,gap);
+            assert_eq!(new.x,work.x);
+            assert_eq!(old.x+old.width,work.x+width);
+            let actual=old.x-new.x-new.width;
+            assert!((0..=gap).contains(&actual));
+            assert_eq!(new.width+actual+old.width,width);
+            assert!(new.width>=last && old.x>=last_right);
+            if new.width>=gap && old.width>=gap { assert_eq!(actual,gap); }
+            last=new.width; last_right=old.x;
+        }
+        let [new,old]=push_pair_frame(work,0.0,gap);
+        assert_eq!(new.width,0);assert_eq!(old,work);
+        let [new,old]=push_pair_frame(work,1.0,gap);
+        assert_eq!(new,work);assert_eq!(old.width,0);
+    }
+}
+
 pub const PANE_MOTION_MS: u64 = 300;
 /// Reveal the live pane early, with no abrupt switch between the icon and application.
 pub fn icon_morph_alpha(reveal: f32) -> u8 {
