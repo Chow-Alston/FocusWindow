@@ -334,6 +334,7 @@ private struct EditAccountSheet: View {
 // MARK: - 设置弹窗
 
 private struct SettingsSheet: View {
+    @State private var showUpdates = false
     @ObservedObject var coordinator: WindowCoordinator
     let palette: OrbitPalette
 
@@ -400,6 +401,9 @@ private struct SettingsSheet: View {
                     coordinator.activeSheet = .shortcuts
                 }
                 .buttonStyle(.bordered)
+                Button("软件更新…") { showUpdates.toggle() }
+                    .buttonStyle(.bordered)
+                    .popover(isPresented: $showUpdates) { MacUpdateSettings() }
             }
 
             Spacer()

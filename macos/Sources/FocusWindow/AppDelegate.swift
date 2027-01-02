@@ -39,6 +39,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
         installTerminationSignalHandlers()
         coordinator.start()
+        MacUpdateScheduler.shared.start()
         railController.showAndFocus()
     }
 
