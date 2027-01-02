@@ -1332,7 +1332,7 @@ fn workspace_preview_release_channel_handles_empty_and_versioned_assets() {
     let body=format!(r#"[{{"tag_name":"v1.4.0-preview.8","prerelease":true,"assets":[{{"name":"FocusWindow-Workspace-v1.4.0-preview.8.exe","browser_download_url":"https://github.com/Chow-Alston/FocusWindow/releases/download/v1.4.0-preview.8/FocusWindow-Workspace-v1.4.0-preview.8.exe","size":1000,"digest":"sha256:{digest}"}}]}}]"#);
     assert!(matches!(parse_release_list(body.as_bytes(),"1.4.0-preview.7",None).unwrap(),CheckOutcome::UpdateAvailable{..}));
     assert!(matches!(parse_release_list(body.as_bytes(),"1.3.0",None).unwrap(),CheckOutcome::UpToDate{..}));
-    let numeric = body.replace("1.4.0-preview.8", "1.4.19");
+    let numeric = body.replace("1.4.0-preview.8", "1.4.9999");
     assert!(matches!(parse_release_list(numeric.as_bytes(),"1.4.0-preview.17",None).unwrap(),CheckOutcome::UpdateAvailable{..}));
     assert!(matches!(parse_release_list(numeric.as_bytes(),CURRENT_VERSION,None).unwrap(),CheckOutcome::UpdateAvailable{..}));
     assert!(matches!(parse_release_list(numeric.as_bytes(),"1.3.0",None).unwrap(),CheckOutcome::UpToDate{..}));
