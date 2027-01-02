@@ -812,10 +812,10 @@ unsafe fn update_preferences_dialog(owner:HWND,snap:&SettingsSnap)->Option<Setti
         let box_=control(w!("COMBOBOX"),"",WS_TABSTOP|CBS_DROPDOWN as u32|WS_VSCROLL,x,65,110,180,20+i);
         for v in 0..=max {SendMessageW(box_,CB_ADDSTRING,0,wide(&v.to_string()).as_ptr() as isize);}
         SetWindowTextW(box_,wide(&value.to_string()).as_ptr());
-        let mut info=COMBOBOXINFO{cbSize:size_of::<COMBOBOXINFO>() as u32,..Default::default()};
-        if GetComboBoxInfo(box_,&mut info)!=0 && !info.hwndItem.is_null(){
-            let style=GetWindowLongW(info.hwndItem,GWL_STYLE);
-            SetWindowLongW(info.hwndItem,GWL_STYLE,style|ES_NUMBER as i32);
+        let edit=FindWindowExW(box_,null_mut(),w!("Edit"),null());
+        if !edit.is_null(){
+            let style=GetWindowLongW(edit,GWL_STYLE);
+            SetWindowLongW(edit,GWL_STYLE,style|ES_NUMBER as i32);
         }
         boxes[i]=box_;
     }
