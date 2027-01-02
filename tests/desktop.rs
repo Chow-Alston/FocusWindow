@@ -9311,8 +9311,14 @@ fn workspace_login_and_split() {
         wait_for("manual QQ and two disjoint native panes", || {
             let a = GetParent(login);
             let b = GetParent(qq_window);
-            let ra = rect(a);
-            let rb = rect(b);
+            // While QQ is being attached its native parent can legitimately be
+            // null or be replaced between polling iterations. Diagnostics must
+            // not panic before the actual attachment assertion has been met.
+            let try_rect = |w: HWND| {
+                let mut r = RECT::default();
+                if w.is_null() || GetWindowRect(w, &mut r) == 0 { None } else { Some(r) }
+            };
+            let (Some(ra), Some(rb)) = (try_rect(a), try_rect(b)) else { return false; };
             let state = (a as usize, b as usize, GetAncestor(login, GA_ROOT) as usize,
                 GetAncestor(qq_window, GA_ROOT) as usize, IsWindowVisible(login), IsWindowVisible(qq_window),
                 [ra.left,ra.top,ra.right,ra.bottom], [rb.left,rb.top,rb.right,rb.bottom],
