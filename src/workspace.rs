@@ -445,6 +445,34 @@ pub fn bounded_slide_frame(from: Area,to: Area,t:f32,work: Area,align_right:bool
         width:(r-l).max(0),height:(b-top).max(0)})
 }
 
+/// The vacant page remains visible to the right of the same native reveal
+/// region. A zero-width first frame must preserve the whole page.
+pub fn vacant_reveal_edge(from:Area,to:Area,t:f32,work:Area,align_right:bool)->i32 {
+    let (pane,clip)=bounded_slide_frame(from,to,t,work,align_right);
+    if clip.width==0 {work.x}
+    else {(pane.x+clip.x+clip.width).clamp(work.x,work.x+work.width.max(0))}
+}
+
+#[test]
+fn workspace_vacant_page_is_covered_by_single_entry_without_blank_frame() {
+    for (side,width) in [(216,1184),(88,1312),(324,1776),(216,1)] {
+        let work=Area{x:side,y:0,width,height:760};
+        let from=Area{width:0,..work};
+        let mut previous=work.x;
+        for i in 0..=100 {
+            let t=i as f32/100.0;
+            let edge=vacant_reveal_edge(from,work,t,work,true);
+            let (_,clip)=bounded_slide_frame(from,work,t,work,true);
+            assert!(edge>=previous && edge<=work.x+work.width);
+            assert_eq!(edge-work.x,clip.width);
+            assert_eq!((edge-work.x)+(work.x+work.width-edge),work.width);
+            previous=edge;
+        }
+        assert_eq!(vacant_reveal_edge(from,work,0.0,work,true),work.x);
+        assert_eq!(vacant_reveal_edge(from,work,1.0,work,true),work.x+work.width);
+    }
+}
+
 #[test]
 fn workspace_slide_native_panes_never_cross_rail() {
     let old=Area{x:216,y:0,width:1184,height:760};

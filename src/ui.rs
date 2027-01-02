@@ -1468,6 +1468,8 @@ pub struct HostView {
     pub swap_progress: f32,
     // Host pixel coordinates of the visible WeChat pane during single-pane entry.
     pub wechat_slide_span: Option<(i32, i32)>,
+    // First entering pane: keep the old empty page in the uncovered region.
+    pub vacant_slide_edge: Option<i32>,
     pub dark: bool,
     pub collapsed: bool,
     pub only_unread: bool,
@@ -2741,7 +2743,7 @@ impl Canvas {
     ) {
         let prev = self.active_dcomp.replace(false);
         let mut r = rect(host);
-        if side_only {
+        if side_only && v.vacant_slide_edge.is_none() {
             r.right = r.right.min(l.side_px).max(r.left + 1);
         }
         let dpi = l.dpi as u32;
@@ -2791,10 +2793,10 @@ impl Canvas {
             if d.filled_bg != Some(want_bg) || (!l.show_vacant && d.dirty_outer) {
                 d.fill_surface_bg(want_bg)?;
             }
-            if l.show_vacant {
+            if l.show_vacant || v.vacant_slide_edge.is_some() {
                 d.dirty_outer = true;
             }
-            let update_w = if side_only && v.wechat_slide_span.is_none() {
+            let update_w = if side_only && v.wechat_slide_span.is_none() && v.vacant_slide_edge.is_none() {
                 r.right.min(l.side_px).max(1)
             } else {
                 r.right
@@ -2823,7 +2825,25 @@ impl Canvas {
 
         // 右侧承载区（空态或独立/失败态）从 (side_dip, 0) 铺满，左侧带 20 DIP 圆角衔接外框
         let side_dip = l.side_px as f32 * 96.0 / l.dpi as f32;
-        if l.show_vacant {
+        let outgoing_vacant = !l.show_vacant && v.vacant_slide_edge.is_some();
+        if l.show_vacant || outgoing_vacant {
+            // A paint-only layout preserves the previous hero coordinates, with
+            // no interactive hit targets while the new window is being revealed.
+            let old_layout=if outgoing_vacant {
+                let mut old=l.clone();
+                let cx=side_dip+(l.w_dip-side_dip).max(0.0)/2.0;
+                let cy=l.h_dip/2.0;
+                old.show_vacant=true;
+                old.hero_primary=Some([cx-85.0,cy+28.0,170.0,38.0]);
+                old.hero_secondary=Some([cx-85.0,cy+76.0,170.0,38.0]);
+                old.hero_link=None;
+                Some(old)
+            }else{None};
+            let l=old_layout.as_ref().unwrap_or(l);
+            if outgoing_vacant {
+                let edge=(v.vacant_slide_edge.unwrap_or(l.side_px) as f32*96.0/l.dpi as f32).clamp(side_dip,l.w_dip.max(side_dip));
+                self.dialog_clip(edge,0.0,l.w_dip.max(edge),l.h_dip);
+            }
             let gw = (l.w_dip - side_dip).max(0.0);
             if gw > 0.0 {
                 self.fill([side_dip, 0.0, gw + 24.0, l.h_dip], 20.0, p.ground);
@@ -2831,7 +2851,7 @@ impl Canvas {
             self.draw_win_buttons(l, v, p);
             let cx = side_dip + gw / 2.0;
             let cy = l.h_dip / 2.0;
-            if let Some(item) = &v.active_item {
+            if let Some(item) = v.active_item.as_ref().filter(|_| !outgoing_vacant) {
                 self.draw_platform_badge(cx - 22.0, cy - 96.0, 44.0, item.kind);
                 self.text(&item.name, [side_dip + 24.0, cy - 40.0, (gw - 48.0).max(0.0), 30.0], F_HERO, p.ink);
                 if let Some(err) = item.failed {
@@ -2903,6 +2923,7 @@ impl Canvas {
                     self.draw_qq_classic_banner([cx - bw / 2.0, by, bw, bh], v.qq_classic_count, p);
                 }
             }
+            if outgoing_vacant {self.dialog_unclip();}
         }
 
         // 悬浮栏柔和投影（浅色 0 8 16 #3B5D8B19，深色 0 10 20 #00000066；绝不画白色描边）

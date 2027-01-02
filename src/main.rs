@@ -1303,6 +1303,15 @@ impl App {
             let left=(pane.x+clip.x).clamp(work.x,work.x+work.width.max(0));
             Some((left,(left+clip.width).min(work.x+work.width.max(0))))
         });
+        // Keep the outgoing vacant page (not the new active account's detail
+        // page) underneath a single entering pane until its native mask covers it.
+        let vacant_slide_edge=self.pane_motion.as_ref().and_then(|m| {
+            if m.entries.len()!=1 || m.push {return None;}
+            let (_,from,to,leaving,align_right)=&m.entries[0];
+            if *leaving || from.right!=from.left || !*align_right {return None;}
+            let area=|r:RECT|workspace::Area{x:r.left,y:r.top,width:r.right-r.left,height:r.bottom-r.top};
+            Some(workspace::vacant_reveal_edge(area(*from),area(*to),m.progress,area(self.workspace_area()),*align_right))
+        });
         let pending_free = self.clients.iter().filter(|c| c.embedded.is_none()).count();
         let view = ui::HostView {
             app_states: workspace::SUPPORTED_APPS.map(|app| self.workspace_state(app)),
@@ -1311,6 +1320,7 @@ impl App {
             rail_progress: self.rail_progress,
             swap_progress: self.swap_progress,
             wechat_slide_span,
+            vacant_slide_edge,
             dark: self.dark,
             collapsed: self.settings.collapsed,
             only_unread: self.only_unread,
@@ -1355,7 +1365,7 @@ impl App {
     }
 
     unsafe fn invalidate_host(&self) {
-        if self.settings.workspace.split || self.pane_motion.as_ref().is_some_and(|m| m.push || (m.entries.len()==1 && m.entries.iter().any(|(id,_,_,leaving,_)| !*leaving && self.index_of(*id).is_some_and(|i|self.clients[i].kind==Kind::WeChat)))) {
+        if self.settings.workspace.split || self.pane_motion.is_some() {
             InvalidateRect(self.host, null(), 0);
         } else if self.current().is_some_and(|c| c.embedded.is_some()) {
             let area = self.workspace_area();
@@ -1688,6 +1698,8 @@ impl App {
                     }
                 }
             }
+            // Clear the last outgoing page frame over the entire workspace.
+            InvalidateRect(self.host,null(),0);
             true
         } else { false }
     }
