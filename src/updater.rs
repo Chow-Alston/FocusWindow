@@ -7,11 +7,11 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{mpsc::Sender, Arc};
+use std::sync::{mpsc::Sender, Arc, Mutex};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::{
     Networking::WinHttp::*,
-    Security::Cryptography::*,
+    Security::{Cryptography::*, Credentials::*},
     Storage::FileSystem::{MoveFileExW, MOVEFILE_REPLACE_EXISTING},
     System::Threading::*,
     UI::Shell::ShellExecuteW,
@@ -624,6 +624,13 @@ unsafe fn open_winhttp_request(
     receive_timeout_ms: i32,
     follow_redirects: bool,
 ) -> Result<(WinHttpHandle, WinHttpHandle, WinHttpHandle, u32), UpdateError> {
+    http_request(url, headers, receive_timeout_ms, follow_redirects, None)
+}
+
+unsafe fn http_request(
+    url: &str, headers: &str, receive_timeout_ms: i32, follow_redirects: bool,
+    body: Option<&[u8]>,
+) -> Result<(WinHttpHandle, WinHttpHandle, WinHttpHandle, u32), UpdateError> {
     let parsed = crack_url(url)?;
     let agent = wide(&format!("FocusWindow/{CURRENT_VERSION}"));
     let session = WinHttpHandle(WinHttpOpen(
@@ -645,7 +652,7 @@ unsafe fn open_winhttp_request(
     let flags = if parsed.https { WINHTTP_FLAG_SECURE } else { 0 };
     let request = WinHttpHandle(WinHttpOpenRequest(
         connect.0,
-        w!("GET"),
+        if body.is_some() { w!("POST") } else { w!("GET") },
         wpath.as_ptr(),
         null(),
         null(),
@@ -682,7 +689,8 @@ unsafe fn open_winhttp_request(
     } else {
         (wheaders.as_ptr(), wheaders.len() as u32)
     };
-    if WinHttpSendRequest(request.0, hdr_ptr, hdr_len, null(), 0, 0, 0) == 0 {
+    let (data, len) = body.map_or((null(), 0), |b| (b.as_ptr().cast(), b.len() as u32));
+    if WinHttpSendRequest(request.0, hdr_ptr, hdr_len, data, len, len, 0) == 0 {
         return Err(winhttp_last_err("发送请求失败"));
     }
     if WinHttpReceiveResponse(request.0, null_mut()) == 0 {
@@ -950,6 +958,226 @@ fn parse_expanded_assets_html(
     Ok((download_url, sha256))
 }
 
+
+const GH_CREDENTIAL: &str = "FocusWindow/GitHubConnect/v1";
+const GH_USER: &str = "https://api.github.com/user";
+const GH_DEVICE: &str = "https://github.com/login/device/code";
+const GH_TOKEN: &str = "https://github.com/login/oauth/access_token";
+const GH_VERIFY: &str = "https://github.com/login/device";
+#[derive(Default)]
+struct GithubState {
+    generation: u64,
+    running: bool,
+    message: String,
+    quota: Option<(u64,u64,u64)>,
+    blocked_until: u64,
+}
+static GITHUB: Mutex<GithubState> = Mutex::new(GithubState {
+    generation:0, running:false, message:String::new(), quota:None, blocked_until:0
+});
+fn epoch_now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs()
+}
+fn safe_gh_field(s:&str)->bool {
+    !s.is_empty() && s.len()<=2048 && s.bytes().all(|b|b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+fn github_client_id()->Option<String>{
+    let value=std::env::var("FOCUSWINDOW_GITHUB_CLIENT_ID").ok()
+        .or_else(||std::env::current_exe().ok().and_then(|p|p.parent().map(|d|d.join("github-client-id.txt"))).and_then(|p|fs::read_to_string(p).ok()))
+        .or_else(||option_env!("FOCUSWINDOW_GITHUB_CLIENT_ID").map(str::to_owned))?;
+    let s=value.trim();
+    safe_gh_field(s).then(||s.to_owned())
+}
+// Read only this application's own, explicitly authorized credential.
+fn github_credential()->Option<(String,String)>{
+    unsafe {
+        let target=wide(GH_CREDENTIAL);
+        let mut raw: *mut CREDENTIALW=null_mut();
+        if CredReadW(target.as_ptr(), CRED_TYPE_GENERIC, 0, &mut raw)==0 || raw.is_null(){return None;}
+        let result=(||{
+            let c=&*raw;
+            if c.CredentialBlob.is_null() || c.CredentialBlobSize==0 || c.CredentialBlobSize>2048{return None;}
+            let token=std::str::from_utf8(std::slice::from_raw_parts(c.CredentialBlob,c.CredentialBlobSize as usize)).ok()?.to_owned();
+            if !safe_gh_field(&token){return None;}
+            let mut n=0;
+            if !c.UserName.is_null(){while n<128 && *c.UserName.add(n)!=0 {n+=1;}}
+            let login=if n==0 {String::new()}else{String::from_utf16_lossy(std::slice::from_raw_parts(c.UserName,n))};
+            Some((login,token))
+        })();
+        CredFree(raw.cast());
+        result
+    }
+}
+fn save_github_credential(login:&str,token:&str)->bool{
+    if !safe_gh_field(token)||!safe_gh_field(login){return false;}
+    unsafe{
+        let mut target=wide(GH_CREDENTIAL);
+        let mut user=wide(login);
+        let mut bytes=token.as_bytes().to_vec();
+        let mut cred:CREDENTIALW=std::mem::zeroed();
+        cred.Type=CRED_TYPE_GENERIC;
+        cred.TargetName=target.as_mut_ptr();
+        cred.UserName=user.as_mut_ptr();
+        cred.CredentialBlobSize=bytes.len() as u32;
+        cred.CredentialBlob=bytes.as_mut_ptr();
+        cred.Persist=CRED_PERSIST_LOCAL_MACHINE;
+        let ok=CredWriteW(&cred,0)!=0;
+        bytes.fill(0);
+        ok
+    }
+}
+fn delete_github_credential()->bool{
+    unsafe{CredDeleteW(wide(GH_CREDENTIAL).as_ptr(),CRED_TYPE_GENERIC,0)!=0}
+}
+fn gh_header(req:*mut c_void,name:&str)->Option<String>{
+    unsafe{
+        let key=wide(name);
+        let mut buf=[0u16;256];
+        let mut size=(buf.len()*2) as u32;
+        if WinHttpQueryHeaders(req,WINHTTP_QUERY_CUSTOM,key.as_ptr(),buf.as_mut_ptr().cast(),&mut size,null_mut())==0{return None;}
+        Some(String::from_utf16_lossy(&buf[..((size/2) as usize).min(buf.len())]).trim_matches('\0').trim().to_owned())
+    }
+}
+fn gh_rate(req:*mut c_void)->Option<(u64,u64,u64)>{
+    Some((gh_header(req,"X-RateLimit-Remaining")?.parse().ok()?,
+        gh_header(req,"X-RateLimit-Limit")?.parse().ok()?,
+        gh_header(req,"X-RateLimit-Reset")?.parse().ok()?))
+}
+fn gh_backoff(status:u32,quota:Option<(u64,u64,u64)>,retry:Option<u64>,now:u64)->Option<u64>{
+    if status!=403 && status!=429{return None;}
+    if let Some(seconds)=retry{return Some(now.saturating_add(seconds.max(1)));}
+    if let Some((0,_,reset))=quota{return Some(reset.max(now.saturating_add(1)));}
+    if status==429{return Some(now.saturating_add(60));}
+    None
+}
+fn gh_record_response(req:*mut c_void,status:u32){
+    let quota=gh_rate(req);
+    let retry=gh_header(req,"Retry-After").and_then(|s|s.parse().ok());
+    if let Ok(mut state)=GITHUB.lock(){
+        if quota.is_some(){state.quota=quota;}
+        if let Some(until)=gh_backoff(status,quota,retry,epoch_now()){state.blocked_until=state.blocked_until.max(until);}
+    }
+}
+pub fn github_connect_status()->String{
+    let Ok(state)=GITHUB.lock() else{return "GitHub 状态不可用".into();};
+    if state.running||!state.message.is_empty(){return state.message.clone();}
+    let login=github_credential().map(|(login,_)|login);
+    let identity=login.as_deref().map_or("匿名",|s|if s.is_empty(){"已连接"}else{s});
+    let quota=state.quota.map(|(r,l,reset)|format!(" {r}/{l} · {}分钟重置",reset.saturating_sub(epoch_now()).div_ceil(60))).unwrap_or_default();
+    if login.is_none() && github_client_id().is_none(){format!("GitHub 匿名 · 未配置 Client ID{quota}")}
+    else {format!("GitHub {identity}{quota}")}
+}
+pub fn github_connect_button()-> &'static str {
+    if GITHUB.lock().is_ok_and(|s|s.running){"取消授权"}
+    else if github_credential().is_some(){"GitHub 退出"}
+    else {"GitHub 登录"}
+}
+fn gh_refresh(dlg:usize){unsafe{PostMessageW(dlg as HWND,ui::DIALOG_REFRESH,0,0);}}
+fn gh_message(generation:u64,dlg:usize,message:String,done:bool)->bool{
+    let Ok(mut state)=GITHUB.lock() else{return false;};
+    if generation!=state.generation{return false;}
+    state.message=message;
+    if done{state.running=false;}
+    drop(state);
+    gh_refresh(dlg);
+    true
+}
+fn gh_active(generation:u64)->bool{
+    GITHUB.lock().is_ok_and(|s|s.generation==generation&&s.running)
+}
+fn gh_json(url:&str,body:Option<&str>,token:Option<&str>)->Result<(u32,serde_json::Value,Option<(u64,u64,u64)>),String>{
+    let mut headers=String::from("Accept: application/json\r\n");
+    if body.is_some(){headers.push_str("Content-Type: application/x-www-form-urlencoded\r\n");}
+    if let Some(t)=token{
+        if url!=GH_USER||!safe_gh_field(t){return Err("GitHub 请求配置异常".into());}
+        headers.push_str(&format!("Authorization: Bearer {t}\r\n"));
+    }
+    unsafe{
+        let (_s,_c,r,status)=http_request(url,&headers,10_000,false,body.map(str::as_bytes)).map_err(|_|"GitHub 网络请求失败".to_owned())?;
+        let quota=gh_rate(r.0);
+        let data=read_winhttp_body(r.0).map_err(|_|"GitHub 响应读取失败".to_owned())?;
+        let value=serde_json::from_slice(&data).map_err(|_|"GitHub 响应格式异常".to_owned())?;
+        Ok((status,value,quota))
+    }
+}
+fn github_device_login(client_id:&str,generation:u64,dlg:usize)->Result<(),String>{
+    let (status,v,_)=gh_json(GH_DEVICE,Some(&format!("client_id={client_id}")),None)?;
+    if status!=200{return Err(format!("设备授权请求失败 HTTP {status}"));}
+    let device=v["device_code"].as_str().filter(|s|safe_gh_field(s)).ok_or("设备授权码缺失")?;
+    let code=v["user_code"].as_str().filter(|s|safe_gh_field(s)&&s.len()<=24).ok_or("用户授权码缺失")?;
+    if v["verification_uri"].as_str()!=Some(GH_VERIFY){return Err("GitHub 授权地址异常".into());}
+    let expires=v["expires_in"].as_u64().ok_or("授权期限缺失")?.min(1800);
+    let mut interval=v["interval"].as_u64().unwrap_or(5).max(5);
+    let deadline=Instant::now()+Duration::from_secs(expires);
+    if !gh_message(generation,dlg,format!("GitHub 授权码：{code}"),false){return Ok(());}
+    unsafe{open_release_page(dlg as HWND,GH_VERIFY);}
+    loop{
+        let next=Instant::now()+Duration::from_secs(interval.min(1800));
+        while Instant::now()<next{
+            if !gh_active(generation){return Ok(());}
+            if Instant::now()>=deadline{return Err("GitHub 授权已过期".into());}
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        let body=format!("client_id={client_id}&device_code={device}&grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code");
+        let (status,response,_)=gh_json(GH_TOKEN,Some(&body),None)?;
+        if let Some(token)=response["access_token"].as_str().filter(|s|safe_gh_field(s)){
+            if !gh_active(generation){return Ok(());}
+            let (status,user,quota)=gh_json(GH_USER,None,Some(token))?;
+            if status!=200{return Err("GitHub 用户身份校验失败".into());}
+            let login=user["login"].as_str().filter(|s|safe_gh_field(s)).ok_or("GitHub 用户名缺失")?;
+            let mut state=GITHUB.lock().map_err(|_|"GitHub 状态异常")?;
+            if state.generation!=generation||!state.running{return Ok(());}
+            if !save_github_credential(login,token){return Err("Windows 凭据保存失败".into());}
+            state.quota=quota;
+            state.blocked_until=0;
+            state.running=false;
+            state.message.clear();
+            drop(state);
+            gh_refresh(dlg);
+            return Ok(());
+        }
+        match response["error"].as_str(){
+            Some("authorization_pending")=>{},
+            Some("slow_down")=>interval=response["interval"].as_u64().unwrap_or(interval.saturating_add(5)).max(interval.saturating_add(5)),
+            Some("access_denied")=>return Err("GitHub 授权已取消".into()),
+            Some("expired_token")=>return Err("GitHub 授权已过期".into()),
+            _ if status==429=>interval=interval.saturating_add(5),
+            _=>return Err(format!("GitHub 授权失败 HTTP {status}")),
+        }
+    }
+}
+pub fn github_connect_click(dlg:HWND){
+    let Ok(mut state)=GITHUB.lock()else{return;};
+    state.generation=state.generation.wrapping_add(1);
+    let generation=state.generation;
+    if state.running{
+        state.running=false;state.message="GitHub 授权已取消".into();return;
+    }
+    if github_credential().is_some(){
+        if delete_github_credential(){state.message.clear();state.quota=None;state.blocked_until=0;}
+        else{state.message="GitHub 本地凭据删除失败".into();}
+        return;
+    }
+    let Some(id)=github_client_id()else{
+        state.message="缺少 Client ID：配置 github-client-id.txt".into();return;
+    };
+    state.running=true;
+    state.message="GitHub 正在请求设备授权…".into();
+    let dlg=dlg as usize;
+    drop(state);
+    std::thread::spawn(move||{
+        if let Err(error)=github_device_login(&id,generation,dlg){gh_message(generation,dlg,error,true);}
+    });
+}
+#[test]
+fn github_connect_rate_limit_classification(){
+    assert_eq!(gh_backoff(403,Some((0,60,200)),None,100),Some(200));
+    assert_eq!(gh_backoff(403,Some((59,60,200)),None,100),None);
+    assert_eq!(gh_backoff(429,None,Some(12),100),Some(112));
+    assert_eq!(gh_backoff(429,None,None,100),Some(160));
+    assert!(!safe_gh_field("bad\r\nheader"));
+}
+
 fn check_release_api(
     api_url: &str,
     etag: Option<&str>,
@@ -961,13 +1189,24 @@ fn check_release_api(
         headers.push_str(tag);
         headers.push_str("\r\n");
     }
+    let github = api_url == DEFAULT_RELEASE_API;
+    if github {
+        if GITHUB.lock().is_ok_and(|s|s.blocked_until>epoch_now()){return Err(UpdateError::RateLimited);}
+        if let Some((_,token))=github_credential(){headers.push_str(&format!("Authorization: Bearer {token}\r\n"));}
+    }
     unsafe {
         let (_session, _connect, req, status) =
-            open_winhttp_request(api_url, &headers, 15_000, true)?;
+            open_winhttp_request(api_url, &headers, 15_000, !github)?;
+        if github {gh_record_response(req.0,status);}
         if status == 304 {
             return Ok(CheckOutcome::NotModified);
         }
-        if status == 403 || status == 429 {
+        if github && status==401 {
+            // Revoked credentials do not silently masquerade as an authenticated session.
+            if let Ok(mut s)=GITHUB.lock(){s.message="GitHub 授权失效，请退出后重新登录".into();}
+            return Err(UpdateError::Network("GitHub 授权失效（401）".into()));
+        }
+        if status == 429 || (status == 403 && (!github || GITHUB.lock().is_ok_and(|s|s.blocked_until>epoch_now()))) {
             return Err(UpdateError::RateLimited);
         }
         if status != 200 {
