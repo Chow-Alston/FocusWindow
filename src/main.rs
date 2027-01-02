@@ -1268,6 +1268,18 @@ impl App {
             item
         }).collect();
         let active_item = self.current().map(ui::ItemView::from);
+        // During single-pane WeChat entry the glass opening must follow the
+        // clipped native pane, rather than exposing the whole work area at t=0.
+        let wechat_slide_span = self.pane_motion.as_ref().and_then(|m| {
+            if m.entries.len() != 1 { return None; }
+            let (id, from, to, leaving, align_right) = &m.entries[0];
+            if *leaving || self.index_of(*id).is_none_or(|i|self.clients[i].kind != Kind::WeChat) { return None; }
+            let as_area=|r:RECT| workspace::Area{x:r.left,y:r.top,width:r.right-r.left,height:r.bottom-r.top};
+            let work=as_area(self.workspace_area());
+            let (pane,clip)=workspace::bounded_slide_frame(as_area(*from),as_area(*to),m.progress,work,*align_right);
+            let left=(pane.x+clip.x).clamp(work.x,work.x+work.width.max(0));
+            Some((left,(left+clip.width).min(work.x+work.width.max(0))))
+        });
         let pending_free = self.clients.iter().filter(|c| c.embedded.is_none()).count();
         let view = ui::HostView {
             app_states: workspace::SUPPORTED_APPS.map(|app| self.workspace_state(app)),
@@ -1275,6 +1287,7 @@ impl App {
             shown_pair: self.split_slots(self.workspace_area()).map(|s| s.map(|(i,_)| self.clients[i].id)),
             rail_progress: self.rail_progress,
             swap_progress: self.swap_progress,
+            wechat_slide_span,
             dark: self.dark,
             collapsed: self.settings.collapsed,
             only_unread: self.only_unread,
@@ -1319,7 +1332,7 @@ impl App {
     }
 
     unsafe fn invalidate_host(&self) {
-        if self.settings.workspace.split {
+        if self.settings.workspace.split || self.pane_motion.as_ref().is_some_and(|m| m.entries.len()==1 && m.entries.iter().any(|(id,_,_,leaving,_)| !*leaving && self.index_of(*id).is_some_and(|i|self.clients[i].kind==Kind::WeChat))) {
             InvalidateRect(self.host, null(), 0);
         } else if self.current().is_some_and(|c| c.embedded.is_some()) {
             let area = self.workspace_area();
