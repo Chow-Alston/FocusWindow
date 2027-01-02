@@ -25,6 +25,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked --bin FocusWindow qq_avatar_cache::tests
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked --bin FocusWindow github_connect_rate_limit_classification
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked --bin FocusWindow settings_workarea_and_scroll_keep_footer_accessible
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --locked --bin FocusWindow qq_avatar_variants_and_number_validation
