@@ -559,8 +559,8 @@ unsafe fn paint_settings(w: HWND, dc: HDC, st: &mut SettingsState<'_>) {
             p.divider,
         );
     }
-    let ver_title = format!("Focus Window v{}", st.snap.current_version);
-    st.canvas.text(&ver_title, [36.0, 547.0, 198.0, 22.0], F_MENU, p.ink);
+    let ver_title = format!("FocusWindow v{}", st.snap.current_version);
+    st.canvas.text(&ver_title, [36.0, 547.0, 268.0, 22.0], F_MENU, p.ink);
 
     match &st.snap.update {
         updater::UpdateView::Idle => {
