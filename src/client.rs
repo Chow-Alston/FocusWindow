@@ -2255,6 +2255,11 @@ impl Client {
         if let Some(e)=&self.embedded {
             e.chatgpt_reveal_until.set(Some(Instant::now()+Duration::from_secs(4)));
             e.chatgpt_last_reveal.set(None);
+            // A visible, correctly sized native child can still have a stale compositor.
+            // Reuse the existing one-shot redraw on the next verified fit, without
+            // changing parentage, focus ownership, or window geometry.
+            e.post_attach_sync.set(PostAttachSync::Pending);
+            e.chatgpt_fit_request.set(None);
         }
     }
     pub unsafe fn chatgpt_waiting_for_content(&self)->bool {
