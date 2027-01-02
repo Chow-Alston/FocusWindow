@@ -340,6 +340,7 @@ impl Settings {
         let mut next: Vec<(String, String)> =
             Vec::with_capacity(self.order.len().max(clients.len()));
         for c in clients {
+            if c.auxiliary {continue;}
             let key = c.account.as_deref().unwrap_or(&c.key).to_string();
             if let Some(account) = &c.account {
                 if !c.note.is_empty() {
@@ -1084,6 +1085,7 @@ fn account_notes_persist_across_offline_and_restart() {
         kind,
         workspace_candidate: false,
         login_candidate: false,
+        auxiliary: false,
         hwnd: null_mut(),
         pid: 1,
         start_time: 1,

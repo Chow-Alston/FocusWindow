@@ -47,6 +47,7 @@ const MODAL_TRIGGER: u32 = WM_APP + 13;
 const SCAN_TIMER: usize = 1;
 const WORKSPACE_TIMER: usize = 16;
 const WORKSPACE_EVENT: u32 = WM_APP + 31;
+const PANE_CLOSE_EVENT: u32 = WM_APP + 32;
 const BADGE_TIMER: usize = 2;
 const FIT_TIMER: usize = 6;
 const TOAST_TIMER: usize = 8;
@@ -2166,6 +2167,45 @@ impl App {
         self.sync_render();
     }
 
+    unsafe fn close_auxiliary(&mut self,i:usize){
+        if !self.clients.get(i).is_some_and(|c|c.auxiliary && c.embedded.is_some()){return;}
+        self.finish_pane_motion();
+        let id=self.clients[i].id;
+        let hwnd=self.clients[i].hwnd;
+        let pid=self.clients[i].pid;
+        let started=self.clients[i].start_time;
+        // Send close to this exact window while its identity is still known,
+        // never to the host or to another window in the same process.
+        if self.clients[i].valid(){
+            if PostMessageW(hwnd,WM_CLOSE,0,0)==0 {
+                self.show_toast("图片窗口暂时无法关闭，请稍后重试");
+            }
+        }
+        // Native WM_CLOSE may destroy the HWND or hide it. The scan/control
+        // paths release the pane and restore the original account selection.
+        let _=(id,pid,started);
+    }
+
+    unsafe fn retire_auxiliary(&mut self,i:usize)->bool{
+        let c=&self.clients[i];
+        let (id,pid,started,num)=(c.id,c.pid,c.start_time,c.number);
+        if !self.clients[i].detach_keep_hidden(&mut self.taskbar_badge){return false;}
+        self.clients.remove(i);
+        self.tray_flash.forget(num);
+        self.native_click.forget(num);
+        if self.split_pair.is_some_and(|p|p.contains(&id)){
+            self.split_pair=None;self.split_motion=None;self.split_qq_focus=None;
+        }
+        if self.active_id==Some(id){
+            self.active_id=self.clients.iter().find(|c|c.kind==Kind::WeChat && !c.auxiliary && c.pid==pid && c.start_time==started && c.embedded.is_some()).map(|c|c.id)
+                .or_else(||self.clients.iter().find(|c|c.embedded.is_some() && !c.auxiliary).map(|c|c.id));
+            self.focused_id=self.active_id;
+        }
+        self.refresh_list();
+        self.layout();
+        true
+    }
+
     unsafe fn sync_client_control(&mut self, i: usize) -> bool {
         if self.pane_motion.is_some() || self.swap_motion.is_some() || self.split_motion.is_some() || self.client_drag.is_some() {
             return false;
@@ -2184,6 +2224,9 @@ impl App {
         else {
             return false;
         };
+        if self.clients[i].auxiliary && action==client::ControlAction::Close{
+            return self.retire_auxiliary(i);
+        }
         let host_active = IsWindowVisible(self.host) != 0 && IsIconic(self.host) == 0;
         let is_current = self.active_index() == Some(i);
         let guarded = self
@@ -2746,6 +2789,13 @@ impl App {
             if c.kind==Kind::Qq && IsWindowVisible(c.hwnd)==0 && IsIconic(c.hwnd)==0
                 && self.clients.iter().any(|old| old.kind==Kind::Qq && old.pid==c.pid && old.start_time==c.start_time
                     && !old.login_candidate && old.valid() && (old.embedded.is_some() || IsWindowVisible(old.hwnd)!=0)) { continue; }
+            // Secondary windows sharing WeChat's process-scoped account
+            // identity must not inherit the main window's close policy.
+            if c.kind==Kind::WeChat && !c.login_candidate && IsWindowVisible(c.hwnd)!=0
+                && self.clients.iter().any(|old|old.kind==Kind::WeChat && !old.auxiliary && !old.login_candidate && old.pid==c.pid && old.start_time==c.start_time && old.hwnd!=c.hwnd && old.embedded.is_some() && old.valid()){
+                c.auxiliary=true;
+            }
+            if c.auxiliary && !self.clients.iter().any(|old|old.kind==Kind::WeChat && !old.auxiliary && old.pid==c.pid && old.start_time==c.start_time && old.embedded.is_some()){continue;}
             let key=Self::attach_key(&c);
             let exact_reattach=reattach.iter().any(|t|t.matches(c.hwnd as usize,c.pid,c.start_time));
             let auto=exact_reattach || (startup_auto_attach && c.kind!=Kind::ChatGpt)
@@ -2756,7 +2806,7 @@ impl App {
                 self.attach_wait.remove(&key);
                 continue;
             }
-            let mut approved=auto;
+            let mut approved=auto || c.auxiliary;
             if Self::delayed_kind(c.kind){
                 let sample=c.attach_sample();
                 let wait=self.attach_wait.entry(key).or_insert_with(||AttachWait{gate:workspace::AttachGate::new(observed),kind:c.kind,requested:false,select_after:false,seen:observed,ready:false});
@@ -2790,7 +2840,7 @@ impl App {
             }
             // A login window may disappear or hide when the client creates its actual main HWND.
             // Keep the same visible application slot only after successful attachment of the successor.
-            if c.workspace_candidate && !c.login_candidate && c.embedded.is_some() {
+            if c.workspace_candidate && !c.login_candidate && !c.auxiliary && c.embedded.is_some() {
                 let old = self.clients.iter().position(|old| {
                     old.kind == c.kind && old.login_candidate && old.pid == c.pid
                         && old.embedded.is_some()
@@ -2895,7 +2945,7 @@ impl App {
         let active_id=self.active_id;
         self.qq_identity_due.retain(|id,_| self.clients.iter().any(|c| c.id==*id));
         for c in &mut self.clients {
-            if c.kind == Kind::ChatGpt || c.is_login() { continue; }
+            if c.auxiliary || c.kind == Kind::ChatGpt || c.is_login() { continue; }
             let can_sample = IsIconic(c.hwnd) == 0 && IsWindowVisible(c.hwnd) != 0
                 && IsIconic(GetAncestor(c.hwnd, GA_ROOT)) == 0;
             let known_qq_number = c.qq_number().map(str::to_owned);
@@ -3334,7 +3384,7 @@ impl App {
             }
             c.sync_pending_screen_pos();
             c.hide_qq_tab(&mut self.taskbar_badge, false);
-            if c.kind == Kind::ChatGpt || c.is_login() { continue; }
+            if c.auxiliary || c.kind == Kind::ChatGpt || c.is_login() { continue; }
             if let Some(n) = c.title_count() {
                 if c.set_count(n) {
                     changed = true;
@@ -4190,7 +4240,7 @@ impl App {
                 );
             }
             ui::Hit::WinClose => {
-                PostMessageW(self.host, WM_CLOSE, 0, 0);
+                if let Some(i)=self.active_index().filter(|&i|self.clients[i].auxiliary){self.close_auxiliary(i);}else{PostMessageW(self.host, WM_CLOSE, 0, 0);}
             }
             ui::Hit::HeroPrimary => {
                 if self.current().is_some() {
@@ -4828,6 +4878,11 @@ impl App {
             }
             WM_TIMER if wp == WORKSPACE_TIMER => self.poll_workspace(),
             WORKSPACE_EVENT => self.poll_workspace(),
+            PANE_CLOSE_EVENT => {
+                if let Some(i)=self.clients.iter().position(|c|c.embedded.as_ref().is_some_and(|e|e.pane as usize==wp)){
+                    if self.clients[i].auxiliary {self.close_auxiliary(i);}else{PostMessageW(self.host,WM_CLOSE,0,0);}
+                }
+            }
             WM_TIMER if wp == BADGE_TIMER => {
                 self.expire_toast_if_due();
                 self.sample();
@@ -6575,6 +6630,7 @@ fn test_client(number: usize) -> Client {
         kind: client::Kind::WeChat,
         workspace_candidate: false,
         login_candidate: false,
+        auxiliary: false,
         hwnd: null_mut(),
         pid: 1,
         start_time: 1,

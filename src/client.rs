@@ -301,7 +301,7 @@ unsafe extern "system" fn close_overlay_proc(w: HWND, m: u32, wp: usize, lp: isi
             // 命中微信自带 × 区域：仅通知宿主自身收至 Focus 托盘，绝不把点击透传给微信。
             let host = GetPropW(w, OVERLAY_HOST_PROP) as HWND;
             if !host.is_null() && IsWindow(host) != 0 {
-                PostMessageW(host, WM_CLOSE, 0, 0);
+                PostMessageW(host, crate::PANE_CLOSE_EVENT, GetParent(w) as usize, 0);
             }
             0
         }
@@ -678,6 +678,7 @@ pub struct Client {
     pub kind: Kind,
     pub workspace_candidate: bool,
     pub login_candidate: bool,
+    pub auxiliary: bool,
     pub hwnd: HWND,
     pub pid: u32,
     pub start_time: u64,
@@ -1069,6 +1070,22 @@ unsafe fn raw_title(w: HWND) -> String {
     String::from_utf16_lossy(&buf[..n])
 }
 
+// Keep image previews distinct from account windows.
+fn wechat_media_title(title:&str,class:&str)->bool {
+    let title=title.trim().to_ascii_lowercase();
+    let class=class.to_ascii_lowercase();
+    matches!(title.as_str(),"图片查看"|"图片查看器"|"图片预览"|"查看图片"|"图片浏览"|"图片浏览器"|"image viewer"|"image preview"|"photo viewer"|"picture viewer"|"picture preview")
+        || ["imageviewer","imagepreview","pictureviewer","picturepreview","photoviewer"].iter().any(|s|class.contains(s))
+}
+#[test]
+fn wechat_media_viewer_is_not_account() {
+    assert!(wechat_media_title("图片查看器","Qt51514QWindowIcon"));
+    assert!(wechat_media_title("微信","WeChatImagePreviewWindow"));
+    assert!(!wechat_media_title("微信","Qt51514QWindowIcon"));
+    assert!(!wechat_media_title("微信登录","WeChatLoginWndForPC"));
+    assert!(!wechat_media_title("文件传输助手","Qt51514QWindowIcon"));
+}
+
 unsafe fn workspace_window_kind(w: HWND, require_visible: bool) -> Option<Kind> {
     let style = GetWindowLongW(w, GWL_STYLE) as u32;
     if (require_visible && IsWindowVisible(w) == 0) || style & WS_CHILD != 0 { return None; }
@@ -1211,16 +1228,22 @@ pub unsafe fn discover_managed(managed: &[Kind], hidden: &[Kind]) -> Vec<Client>
                 search.managed.contains(k) && (visible || search.hidden.contains(k))
             }
         });
-        let kind = normal.or(candidate);
+        let mut cls=[0u16;128];
+        let len=GetClassNameW(w,cls.as_mut_ptr(),cls.len() as i32).max(0) as usize;
+        let class=String::from_utf16_lossy(&cls[..len]);
+        let media=visible && GetWindowLongW(w,GWL_STYLE) as u32 & WS_CHILD==0
+            && (class.starts_with("Qt") || class.starts_with("WeChat") || class.starts_with("Weixin"))
+            && wechat_media_title(&raw_title(w),&class);
+        let kind = if media {Some(Kind::WeChat)} else {normal.or(candidate)};
         if let Some(kind) = kind {
             let mut pid = 0;
             GetWindowThreadProcessId(w, &mut pid);
             if let Some((key, start_time)) = identity(kind, w, pid) {
                 // Chrome 类名也用于浏览器等程序，先确认可执行文件再检查标题。
-                if window_count(kind, w).is_none() && !search.managed.contains(&kind) {
+                if !media && window_count(kind, w).is_none() && !search.managed.contains(&kind) {
                     return 1;
                 }
-                if window_count(kind, w).is_none() && candidate != Some(kind) {
+                if !media && window_count(kind, w).is_none() && candidate != Some(kind) {
                     return 1;
                 }
                 let found = &mut search.found;
@@ -1229,7 +1252,8 @@ pub unsafe fn discover_managed(managed: &[Kind], hidden: &[Kind]) -> Vec<Client>
                     generation: next_generation(),
                     kind,
                     workspace_candidate: search.managed.contains(&kind) || kind == Kind::ChatGpt,
-                    login_candidate: kind != Kind::ChatGpt && normal.is_none() && candidate == Some(kind),
+                    login_candidate: !media && kind != Kind::ChatGpt && normal.is_none() && candidate == Some(kind),
+                    auxiliary: media,
                     hwnd: w,
                     pid,
                     start_time,
@@ -1377,15 +1401,18 @@ impl Client {
         crate::workspace::account_priority(crate::workspace::AppKind::from_client_kind(self.kind), self.qq_number())
     }
     pub fn name(&self) -> String {
+        if self.auxiliary {return "微信图片预览".to_owned();}
         if self.kind == Kind::Qq {
             return self.qq_number().unwrap_or("QQ").to_owned();
         }
         self.kind.label().to_owned()
     }
     pub unsafe fn title_count(&self) -> Option<u32> {
+        if self.auxiliary {return Some(0);}
         window_count(self.kind, self.hwnd)
     }
     pub unsafe fn is_login(&self) -> bool {
+        if self.auxiliary {return false;}
         if self.kind == Kind::ChatGpt { return false; }
         let title = raw_title(self.hwnd);
         if login_title(self.kind, &title) { return true; }
@@ -1396,6 +1423,7 @@ impl Client {
         false
     }
     pub fn unread_count(&self) -> u32 {
+        if self.auxiliary{return 0;}
         if self.embedded.is_some() {
             self.count.max(self.badge_count)
         } else {
@@ -1403,7 +1431,7 @@ impl Client {
         }
     }
     pub fn unread(&self) -> bool {
-        self.embedded.is_some()
+        !self.auxiliary && self.embedded.is_some()
             && (self.unread_count() > 0 || self.flash || self.badge || self.tray_flash)
     }
     pub fn effective_unread_count(&self) -> u32 {
@@ -1503,6 +1531,7 @@ impl Client {
                 Some(e) => if self.kind==Kind::ChatGpt {
                     GetAncestor(self.hwnd,GA_PARENT)==e.pane && GetWindowLongW(self.hwnd,GWL_STYLE) as u32 & WS_CHILD!=0
                 } else {GetParent(self.hwnd) == e.pane},
+                None if self.auxiliary => IsWindowVisible(self.hwnd)!=0 && identity(self.kind,self.hwnd,self.pid).is_some_and(|(_,ts)|ts==self.start_time),
                 None => (classify_window_raw(self.hwnd, false) == Some(WindowMatch::Client(self.kind)) && self.title_count().is_some())
                      || (self.workspace_candidate && (
                          workspace_window_kind(self.hwnd, false) == Some(self.kind)
