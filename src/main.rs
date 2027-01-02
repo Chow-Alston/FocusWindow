@@ -270,6 +270,7 @@ struct PaneMotion {
     // Stable ID, logical old/new visible rectangles, leaving, reveal from left.
     entries: Vec<(u64, RECT, RECT, bool, bool)>,
     push: bool,
+    priority_entry: Option<(usize,bool)>,
     rail_from: f32,
     rail_to: f32,
     progress: f32,
@@ -1236,7 +1237,11 @@ impl App {
         }
         layout.configure_swap(self.swap_progress);
         let area = self.workspace_area();
-        if let Some([(_, left), (_, right)]) = self.split_slots(area) {
+        if let Some([(_, mut left), (_, mut right)]) = self.split_slots(area) {
+            if let Some((side,enter_left,t))=self.pane_motion.as_ref().and_then(|m|m.priority_entry.map(|(side,enter_left)|(side,enter_left,m.progress))) {
+                let [a,b]=workspace::priority_split_entry(workspace::Area{x:area.left,y:area.top,width:area.right-area.left,height:area.bottom-area.top},side,enter_left,ui::scale(8,dpi),ui::scale(360,dpi),t);
+                left.right=a.x+a.width;right.left=b.x;
+            }
             let f = 96.0 / dpi as f32;
             layout.split_divider = Some([left.right as f32 * f, left.top as f32 * f,
                 (right.left - left.right) as f32 * f, (left.bottom - left.top) as f32 * f]);
@@ -1568,7 +1573,15 @@ impl App {
         area
     }
 
+    fn qq_chatgpt_side(&self)->Option<usize> {
+        let [a,b]=self.split_pair?;
+        workspace::qq_chatgpt_side([a,b].map(|id|self.index_of(id).map(|i|workspace::AppKind::from_client_kind(self.clients[i].kind))).map(|k|k.unwrap_or(workspace::AppKind::WeChat)))
+    }
+
     fn target_split_percent(&self)->u8 {
+        if let Some(side)=self.qq_chatgpt_side(){
+            return workspace::effective_split_percent(self.settings.workspace.split_percent,Some(side));
+        }
         let side=self.split_pair.and_then(|pair| self.split_qq_focus.and_then(|id| {
             self.index_of(id).filter(|&i|self.clients[i].kind==Kind::Qq)?;
             pair.iter().position(|&p|p==id)
@@ -1586,6 +1599,7 @@ impl App {
             && self.index_of(*id).is_some_and(|i| self.clients[i].kind==Kind::Qq && self.clients[i].embedded.is_some()));
         let changed=self.split_qq_focus!=next;
         self.split_qq_focus=next;
+        if self.qq_chatgpt_side().is_some(){self.split_motion=None;return false;}
         let to=self.target_split_percent();
         if changed {
             self.split_motion=None;
@@ -1605,9 +1619,14 @@ impl App {
             let c = &self.clients[i]; c.embedded.is_none() || !c.valid() || c.hidden_by_close()
         }) { return None; }
         let dpi = GetDpiForWindow(self.host).max(96) as i32;
-        let [left,right] = workspace::horizontal_split(
-            workspace::Area { x:area.left,y:area.top,width:area.right-area.left,height:area.bottom-area.top },
-            self.effective_split_percent(),ui::scale(8,dpi),ui::scale(360,dpi))?;
+        let work=workspace::Area{x:area.left,y:area.top,width:area.right-area.left,height:area.bottom-area.top};
+        let gap=ui::scale(8,dpi);
+        let min=ui::scale(360,dpi);
+        let [left,right]=if let Some(side)=self.qq_chatgpt_side(){
+            workspace::priority_split(work,side,gap,min)?
+        }else{
+            workspace::horizontal_split(work,self.effective_split_percent(),gap,min)?
+        };
         let rect = |r: workspace::Area| RECT {left:r.x,top:r.y,right:r.x+r.width,bottom:r.y+r.height};
         Some([(indices[0],rect(left)),(indices[1],rect(right))])
     }
@@ -1718,9 +1737,10 @@ impl App {
         let after_ids:Vec<_>=after.iter().map(|(id,_)| *id).collect();
         if before_ids==after_ids || (before.len()==2 && after.len()==2) { return; }
         let push=before.len()==1 && after.len()==1 && before_ids!=after_ids;
+        let priority_entry=if before.len()==1 && after.len()==2 && after_ids.contains(&before[0].0) {self.qq_chatgpt_side().map(|side|(side,after[0].0!=before[0].0))}else{None};
         // Single-pane replacement uses real adjacent rectangles, not transient
         // HWND regions; keep the existing ChatGPT guard for other transitions.
-        if !push && before_ids.iter().chain(&after_ids).any(|id|self.index_of(*id).is_some_and(|i|self.clients[i].kind==Kind::ChatGpt)) {
+        if !push && priority_entry.is_none() && before_ids.iter().chain(&after_ids).any(|id|self.index_of(*id).is_some_and(|i|self.clients[i].kind==Kind::ChatGpt)) {
             self.rail_progress=if self.settings.collapsed {0.0}else{1.0};
             return;
         }
@@ -1744,7 +1764,7 @@ impl App {
             }
         }
         if !entries.is_empty() {
-            self.pane_motion=Some(PaneMotion{started:Instant::now(),entries,push,
+            self.pane_motion=Some(PaneMotion{started:Instant::now(),entries,push,priority_entry,
                 rail_from:self.rail_progress,rail_to:if self.settings.collapsed {0.0} else {1.0},progress:0.0});
             self.start_anim();
         }
@@ -1873,6 +1893,24 @@ impl App {
             if IsIconic(self.host)!=0 || IsWindowVisible(self.host)==0 { return; }
             let t=motion.progress;
             let as_area=|r:RECT| workspace::Area{x:r.left,y:r.top,width:r.right-r.left,height:r.bottom-r.top};
+            if let Some((side,enter_left))=motion.priority_entry {
+                let Some(pair)=self.split_pair else{return;};
+                let dpi=GetDpiForWindow(self.host).max(96) as i32;
+                let frames=workspace::priority_split_entry(as_area(area),side,enter_left,ui::scale(8,dpi),ui::scale(360,dpi),t);
+                for c in &self.clients {
+                    if !pair.contains(&c.id){c.place(area,false,false,false,false);}
+                }
+                // Shrink the existing pane first and then reveal the new one.
+                // ChatGPT never receives a temporary HWND clip region.
+                let entering=if enter_left{0}else{1};
+                for slot in [1-entering,entering]{
+                    if let Some(i)=self.index_of(pair[slot]){
+                        let a=frames[slot];
+                        self.clients[i].place(RECT{left:a.x,top:a.y,right:a.x+a.width,bottom:a.y+a.height},true,a.width>0 && a.height>0,false,false);
+                    }
+                }
+                return;
+            }
             if motion.push {
                 let [incoming,outgoing]=workspace::push_pair_frame(as_area(area),t,ui::scale(8,GetDpiForWindow(self.host).max(96) as i32));
                 for c in &self.clients {
@@ -4576,6 +4614,7 @@ impl App {
                 self.hover_card.hide();
                 let hit = self.hit_at_lparam(lp);
                 if hit == ui::Hit::SplitDivider {
+                    if self.qq_chatgpt_side().is_some(){return Some(0);}
                     self.finish_pane_motion();
                     self.split_drag = true;
                     self.split_qq_focus=None;

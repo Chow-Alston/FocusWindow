@@ -218,6 +218,65 @@ fn workspace_qq_focus_split_is_temporary_and_side_aware() {
     }
 }
 
+/// QQ keeps priority against ChatGPT, independent of keyboard focus.
+pub fn qq_chatgpt_side(kinds:[AppKind;2])->Option<usize> {
+    match kinds {
+        [AppKind::Qq,AppKind::ChatGpt]=>Some(0),
+        [AppKind::ChatGpt,AppKind::Qq]=>Some(1),
+        _=>None,
+    }
+}
+pub fn priority_split(area:Area,qq_side:usize,gap:i32,min_width:i32)->Option<[Area;2]> {
+    let gap=gap.max(0);
+    let min=min_width.max(1);
+    let usable=area.width.checked_sub(gap)?;
+    if area.height<=0 || usable<min.checked_mul(2)? {return None;}
+    let left=if qq_side==0 {usable-min}else{min};
+    Some([Area{width:left,..area},Area{x:area.x.checked_add(left)?.checked_add(gap)?,width:usable-left,..area}])
+}
+/// One shared divider for the 1 -> 2 transition; a zero-width pane is hidden.
+pub fn priority_split_entry(area:Area,qq_side:usize,enter_left:bool,gap:i32,min_width:i32,t:f32)->[Area;2] {
+    let t=t.clamp(0.0,1.0);
+    let width=area.width.max(0);
+    let final_gap=gap.max(0).min(width);
+    let available=width-final_gap;
+    let min=min_width.max(0).min(available/2);
+    let target=if qq_side==0 {available-min}else{min};
+    let start=if enter_left {0}else{width};
+    let gap=(final_gap as f32*t).round() as i32;
+    let left=(start as f32+(target-start) as f32*t).round() as i32;
+    let left=left.clamp(0,width-gap);
+    [Area{width:left,..area},Area{x:area.x+left+gap,width:width-left-gap,..area}]
+}
+#[test]
+fn workspace_qq_chatgpt_priority_follows_side_and_entry() {
+    assert_eq!(qq_chatgpt_side([AppKind::Qq,AppKind::ChatGpt]),Some(0));
+    assert_eq!(qq_chatgpt_side([AppKind::ChatGpt,AppKind::Qq]),Some(1));
+    assert_eq!(qq_chatgpt_side([AppKind::Qq,AppKind::Qq]),None);
+    for width in [728,1400,4200,7800] {
+        let area=Area{x:88,y:0,width,height:760};
+        for side in [0,1] {
+            let target=priority_split(area,side,8,360).unwrap();
+            assert_eq!(target[1-side].width,360);
+            assert_eq!(target[side].width,width-368);
+            for enter_left in [false,true] {
+                let first=priority_split_entry(area,side,enter_left,8,360,0.0);
+                assert_eq!(first[if enter_left{0}else{1}].width,0);
+                let mut previous=first[0].width;
+                for i in 0..=100 {
+                    let [a,b]=priority_split_entry(area,side,enter_left,8,360,i as f32/100.0);
+                    let gap=b.x-a.x-a.width;
+                    assert!((0..=8).contains(&gap));
+                    assert_eq!(a.width+b.width+gap,width);
+                    assert!(if enter_left {a.width>=previous}else{a.width<=previous});
+                    previous=a.width;
+                }
+                assert_eq!(priority_split_entry(area,side,enter_left,8,360,1.0),target);
+            }
+        }
+    }
+}
+
 pub const FOCUS_DIVIDER_MS:u64=260;
 pub fn focus_divider_frame(from:u8,to:u8,elapsed_ms:f32)->u8 {
     let t=(elapsed_ms/FOCUS_DIVIDER_MS as f32).clamp(0.0,1.0);
